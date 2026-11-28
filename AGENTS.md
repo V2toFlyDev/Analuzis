@@ -206,8 +206,7 @@ java -classpath "libs/android.jar;build/t" HarnessFmt
 ```
 
 El `org.json` de `android.jar` es un stub fuera del dispositivo: no usar
-`toJson/fromJson`
-en un harness. No dejar logs del build dentro de `build/`.
+`toJson/fromJson` en un harness. No dejar logs del build dentro de `build/`.
 
 ## Publicación
 
