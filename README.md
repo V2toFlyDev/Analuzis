@@ -73,7 +73,7 @@ una clave nueva y la firma no coincidirá con la de las versiones publicadas.
 
 - `app/`: código Java, layouts y recursos Android.
 - `tools/build.sh`: compilación, empaquetado y firma sin Gradle.
-- `tools/*.java`: comprobaciones de escritorio con datos ficticios.
+- `tools/*.java`: pruebas fuera del dispositivo con datos ficticios.
 - `libs/core-3.5.3.jar`: ZXing core para leer QR (Apache 2.0).
 
 Las notas técnicas para quien siga desarrollando están en [AGENTS.md](AGENTS.md).

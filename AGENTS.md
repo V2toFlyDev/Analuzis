@@ -77,7 +77,7 @@ recorren carpetas del móvil ni del ordenador desde la app.
     de archivos del sistema y sin credenciales.
 - `app/res/`: layouts, estilos, colores y recursos.
 - `tools/build.sh`: compilación y firma sin Gradle.
-- `tools/PdfCheck.java` y `tools/PriceCheck.java`: comprobaciones de escritorio
+- `tools/PdfCheck.java` y `tools/PriceCheck.java`: pruebas fuera del dispositivo
   con datos ficticios.
 - `libs/core-3.5.3.jar`: ZXing core (Apache 2.0), solo se usa para decodificar QR.
 
@@ -194,7 +194,7 @@ condiciones de uso de esas APIs.
 - **Versión de Android**: `targetSdk 35` ya no vale para nuevas apps en Google
   Play desde el 31/08/2026; hay que subir a 36 y probar edge-to-edge.
 
-## Pruebas de escritorio
+## Pruebas fuera del dispositivo
 
 Los harness viven en `build/t` **después** de compilar, porque el build borra
 `build/`. Ejemplo:
@@ -205,7 +205,8 @@ javac -encoding UTF-8 -source 11 -target 11 -nowarn -classpath "libs/*" \
 java -classpath "libs/android.jar;build/t" HarnessFmt
 ```
 
-El `org.json` de `android.jar` es un stub en escritorio: no usar `toJson/fromJson`
+El `org.json` de `android.jar` es un stub fuera del dispositivo: no usar
+`toJson/fromJson`
 en un harness. No dejar logs del build dentro de `build/`.
 
 ## Publicación
