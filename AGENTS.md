@@ -9,11 +9,6 @@ desarrollador.
 Este documento es documentación técnica pública. No contiene datos reales de
 ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 
-**Alcance del repositorio**: solo la app Android. La versión de escritorio para
-Windows (Analuzis PC, Tauri + React) es un proyecto local aparte y no comparte
-código ni debe mezclarse con este repositorio. Si se trabaja en ella, se hace en
-su propia carpeta y con su propia documentación.
-
 ## Estado
 
 - Versión estable: **1.1** (`versionCode` 13).
@@ -62,7 +57,7 @@ bash tools/build.sh
   `adb shell dumpsys package com.analizis.app | grep -i versionName`.
 
 Regla de trabajo: ADB solo se usa para instalar y consultar la versión. No se
-recorren carpetas del móvil ni del PC desde la app.
+recorren carpetas del móvil ni del ordenador desde la app.
 
 ## Estructura
 
