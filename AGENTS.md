@@ -11,7 +11,7 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 
 ## Estado
 
-- Versión estable: **1.1** (`versionCode` 13).
+- Versión estable: **1.2** (`versionCode` 14).
 - La app compila con `bash tools/build.sh`; el APK de distribución no se guarda en
   el repositorio (se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y se
   conserva solo en local).
@@ -19,7 +19,7 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
   se versionan nunca.
 - Fase 1 completada. El plan de Fase 2 (Google Play) y Fase 3 (PWA iOS) está en
   [ROADMAP.md](ROADMAP.md).
-- La 1.1 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
+- La 1.2 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
   mantiene `allowBackup=true` y no cifra las credenciales.
 - La firma actual usa el alias `V2toFlyDev` y el certificado
   `CN=Analuzis, O=Analuzis, C=ES`. Las instalaciones firmadas con la clave anterior
@@ -43,10 +43,10 @@ bash tools/build.sh
 ```
 
 - `bash tools/build.sh` genera la versión estable indicada en el manifiesto en
-  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.1-13.apk`).
+  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.2-14.apk`).
 - `VERSION=testN bash tools/build.sh` genera una versión de prueba con otro
   `versionName` y el mismo `versionCode`.
-- Para subir versión: `VERSION=1.1 VERSION_CODE=13 bash tools/build.sh`.
+- Para subir versión: `VERSION=1.2 VERSION_CODE=14 bash tools/build.sh`.
 - La firma se toma de `tools/release.jks`; la contraseña, de
   `ANALUZIS_STORE_PASS` o de `tools/.firma-pass`. Si falta el keystore, el script
   crea uno nuevo con `CN=Analuzis, O=Analuzis, C=ES`; eso cambia la firma y obliga
@@ -75,6 +75,8 @@ recorren carpetas del móvil ni del ordenador desde la app.
   - `Store`, `Fmt`, `Dialogs`.
   - `Backup`, `BackupActivity`: copia y restauración local en JSON, con selector
     de archivos del sistema y sin credenciales.
+  - `PdfProfile`, `PdfRule`, `PdfField`, `PdfProfileEngine` y `Json`: perfiles de
+    lectura que la app aprende al corregir una factura.
 - `app/res/`: layouts, estilos, colores y recursos.
 - `tools/build.sh`: compilación y firma sin Gradle.
 - `tools/PdfCheck.java` y `tools/PriceCheck.java`: pruebas fuera del dispositivo
@@ -172,6 +174,58 @@ condiciones de uso de esas APIs.
 - Para borrar los datos: borrar las facturas desde la app, «Borrar todo» o
   desinstalar. Los PDFs se guardan en `filesDir/pdfs` y se borran con la factura.
 
+## Perfiles de lectura de PDF
+
+Cada comercializadora maqueta su factura a su manera. El lector genérico
+(`PdfPrices`) sigue siendo la base y un **perfil** es un dato que dice, para los
+campos que declara, qué texto los precede. No hay código ni release por formato.
+
+- Modelo: `PdfProfile` (comercializadora, firmas `detect`, reglas), `PdfRule`
+  (`label`, o `regex` en perfiles antiguos) y `PdfField` (unidad, rango y
+  escritura en `BillData`). La app solo crea reglas `label`.
+- Motor: `PdfProfileEngine.match()` elige perfil por firmas y devuelve `null` si
+  no aparece ninguna o si empatan; `apply()` escribe solo los campos declarados,
+  después del lector genérico.
+- Rangos: €/kWh 0,01–0,90 (excedentes 0,005–0,90), €/kW·día 0,0005–1,20, €/día
+  0–3, kWh 1–50.000, kW 0,1–100, € 0,01–100.000, % 0–30 (IVA 0–100). Un valor
+  fuera de rango se ignora y el campo se queda como lo dejó el genérico.
+- Ancla: en precios se toma el número más cercano a su unidad; en cantidades, el
+  número justo delante; `period` son dos fechas y se descarta si van al revés.
+- `pe`, `pp1` y `pp2` leídos por un perfil se copian también a `peNow`, `pp1Now`
+  y `pp2Now`: el perfil declara el concepto, y sin eso un precio corregido no
+  llegaría al comparador, que reprecia con el vigente. `TAXKWH` deja `iee` a 0 si
+  el perfil no declara `IEE`, igual que hace el lector genérico.
+- Persistencia: preferencia `pdfProfiles` en JSON propio (`Json`, no `org.json`).
+  La copia de seguridad la incluye sola y «Borrar tus datos» la elimina.
+
+Contrato que no se rompe: el perfil solo rellena la factura. El cuadre
+(`keepPricesIfTheyMatch`) decide si esos precios se guardan, y esa comprobación
+recibe el mismo perfil; si no cuadra, se descartan y se avisa. Sin perfiles, el
+comportamiento es exactamente el de antes.
+
+### Cómo se aprende (no hay pantalla de configuración)
+
+1. En la revisión de la importación, cada dato es una fila tocable (periodo,
+   consumo, energía, P1, P2, excedentes, total). Se corrige el que esté mal con
+   `parseNumber`, que acepta coma y punto.
+2. `PdfProfileEngine.locateAnchor()` busca ese valor en el texto normalizado y
+   devuelve las palabras que tiene delante; `anchorBefore()` no cruza números ni
+   el final de una frase. Si el número aparece más de una vez, no se aprende.
+3. Solo se aprende si la factura cuadra con su total (`keepPricesIfTheyMatch`,
+   que recibe también las correcciones y el perfil). El total nunca se aprende:
+   es el juez, no un dato más.
+4. Si no hay perfil para esa comercializadora, se pide un nombre una vez y las
+   firmas salen solas: el nombre, el CIF del texto y el dominio del pie.
+5. Lo aprendido se aplica en el acto al resto de PDFs de la tanda
+   (`applyToBatch`).
+
+Un PDF que no se lee se puede rellenar a mano una vez («Rellenar a mano»): con
+sus datos se guarda la factura y se aprende el formato. Si es un escaneo sin
+texto no hay nada que aprender: esa factura solo se corrige a mano.
+
+«Añadir factura → Perfiles aprendidos» lista lo aprendido y permite olvidar un
+formato. No hay editor, ni expresiones regulares, ni que escribir firmas.
+
 ## Trampas conocidas
 
 - **Diálogos recortados**: todo texto largo debe llevar `Dialogs.fill(...)` o
@@ -205,8 +259,17 @@ javac -encoding UTF-8 -source 11 -target 11 -nowarn -classpath "libs/*" \
 java -classpath "libs/android.jar;build/t" HarnessFmt
 ```
 
+Para los perfiles de lectura:
+
+```bash
+javac -encoding UTF-8 -source 11 -target 11 -nowarn -classpath "build/classes" \
+  -d build/t tools/ProfileCheck.java
+java -classpath "build/classes;build/t" ProfileCheck
+```
+
 El `org.json` de `android.jar` es un stub fuera del dispositivo: no usar
-`toJson/fromJson` en un harness. No dejar logs del build dentro de `build/`.
+`toJson/fromJson` en un harness. Por eso los perfiles se guardan con `Json`, un
+codificador mínimo propio. No dejar logs del build dentro de `build/`.
 
 ## Publicación
 

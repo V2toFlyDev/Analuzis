@@ -481,7 +481,7 @@ public class PdfPrices {
     }
 
     /** Posiciones de cada unidad (€/kWh, /kWh…) en el texto ya normalizado. */
-    private static List<int[]> spans(String t, String unitRe) {
+    static List<int[]> spans(String t, String unitRe) {
         List<int[]> out = new ArrayList<>();
         Matcher m = Pattern.compile(unitRe).matcher(t);
         while (m.find()) out.add(new int[]{m.start(), m.end()});
@@ -508,7 +508,7 @@ public class PdfPrices {
     }
 
     /** El número más cercano a la unidad, ignorando cantidades (kWh, kW) y porcentajes. */
-    private static Double closest(String t, int unitStart, int unitEnd) {
+    static Double closest(String t, int unitStart, int unitEnd) {
         Double best = null;
         int bestD = Integer.MAX_VALUE;
         int from = Math.max(0, unitStart - 60);
@@ -591,8 +591,11 @@ public class PdfPrices {
     /**
      * Deja el texto en una sola línea y con las unidades siempre igual escritas, para
      * buscar sin depender de dónde puso el PDF cada salto de línea.
+     *
+     * La usan también los perfiles de lectura: el ancla de un perfil tiene que buscar en el
+     * mismo texto que el lector genérico, no en una copia parecida.
      */
-    private static String norm(String s) {
+    static String norm(String s) {
         String t = s.replace('\u00A0', ' ').replace('\u2009', ' ').replace('\u202F', ' ')
                 .replace("EUR", "€").replace("Eur", "€").replace("eur", "€")
                 .replace('\u00A4', '€')

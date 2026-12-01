@@ -649,8 +649,68 @@ public class Store {
                 .remove("oneSource").remove("historyOnly")
                 .remove("solarMonths").remove("datadisMonths").remove("pvpc")
                 .remove("manualOffers").remove("manualStamp")
-                .remove("tariffChanges")
+                .remove("tariffChanges").remove("pdfProfiles")
                 .apply();
+    }
+
+    // ---------- perfiles de lectura de PDF ----------
+
+    /**
+     * Perfiles guardados. Van en las preferencias como datos, no como código: una
+     * comercializadora nueva no obliga a publicar versión. La copia de seguridad los lleva
+     * sola (copia todas las preferencias menos las credenciales).
+     */
+    public List<PdfProfile> pdfProfiles() {
+        return PdfProfile.listFromJson(sp.getString("pdfProfiles", ""));
+    }
+
+    public void savePdfProfiles(List<PdfProfile> all) {
+        sp.edit().putString("pdfProfiles", PdfProfile.listToJson(all)).apply();
+    }
+
+    public void upsertPdfProfile(PdfProfile p) {
+        if (p == null) return;
+        if (p.id == null || p.id.isEmpty()) p.id = PdfProfile.newId();
+        p.updatedAt = System.currentTimeMillis();
+        if (p.createdAt <= 0) p.createdAt = p.updatedAt;
+        List<PdfProfile> all = pdfProfiles();
+        boolean replaced = false;
+        for (int i = 0; i < all.size(); i++) {
+            if (p.id.equals(all.get(i).id)) {
+                all.set(i, p);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) all.add(p);
+        savePdfProfiles(all);
+    }
+
+    public void deletePdfProfile(String id) {
+        if (id == null) return;
+        List<PdfProfile> all = pdfProfiles();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (id.equals(all.get(i).id)) all.remove(i);
+        }
+        savePdfProfiles(all);
+    }
+
+    /**
+     * Aprende un dato de un perfil ya guardado: añade la regla o sustituye la de ese campo.
+     * Devuelve el perfil actualizado, o null si ya no existe.
+     */
+    public PdfProfile learnRule(String id, PdfField field, String anchor) {
+        if (id == null) return null;
+        List<PdfProfile> all = pdfProfiles();
+        for (PdfProfile p : all) {
+            if (id.equals(p.id)) {
+                p.learn(field, anchor);
+                p.updatedAt = System.currentTimeMillis();
+                savePdfProfiles(all);
+                return p;
+            }
+        }
+        return null;
     }
 
     // ---------- ajustes ----------

@@ -1,6 +1,6 @@
 # Política de privacidad de Analuzis
 
-Última actualización: 25 de noviembre de 2026.
+Última actualización: 1 de diciembre de 2026.
 
 Analuzis es una aplicación Android que funciona en el propio dispositivo. El
 desarrollador no opera servidores propios ni recibe tus facturas, tu consumo o tus
@@ -18,6 +18,8 @@ credenciales.
 - Si decides usar Datadis: NIF/NIE y contraseña, y la curva de consumo descargada.
 - Si decides usar ESIOS: tu token personal y el resumen del PVPC.
 - El precio de excedentes que hayas escrito a mano.
+- Los perfiles que la app aprende: comercializadora y etiquetas de texto que
+  preceden a cada dato. No guardan importes ni datos personales.
 
 Estos datos se guardan en el almacenamiento privado de la app
 (`SharedPreferences` y `filesDir`). No se envían al desarrollador.

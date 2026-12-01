@@ -18,6 +18,8 @@ ESIOS ni a ninguna comercializadora eléctrica.
   los dos precios y guarda el cálculo para consultarlo después.
 - **Ofertas a mano**: crea una oferta con los precios de la web de una
   comercializadora y compárala con las demás.
+- **Aprende tu factura**: si un PDF se lee mal, corriges el dato una vez en la
+  revisión y la app lo recuerda para las siguientes de esa comercializadora.
 - **PVPC**: añade el PVPC real de ESIOS cruzado con tu curva horaria.
 - **Placas y excedentes**: lleva el autoconsumo, el vertido y el precio que te
   pagan; puede leer la curva horaria de Datadis.
@@ -39,7 +41,7 @@ Los detalles están en [PRIVACY.md](PRIVACY.md).
 
 ## Estado
 
-- Versión estable: **1.1** (`versionCode` 13).
+- Versión estable: **1.2** (`versionCode` 14).
 - App Android nativa, Java + XML, sin Gradle para el APK de pruebas.
 - La APK de distribución se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y **no se guarda en el repositorio**.
 - **Fase 1 completada**: repositorio público y documentación.
@@ -59,7 +61,7 @@ Necesitas JDK, Android SDK y las `build-tools` que usa el proyecto.
 bash tools/build.sh
 ```
 
-El APK se genera en `dist/Analuzis-1.1-13.apk`. El nombre incluye la versión y el `versionCode`. Para pruebas:
+El APK se genera en `dist/Analuzis-1.2-14.apk`. El nombre incluye la versión y el `versionCode`. Para pruebas:
 
 ```bash
 VERSION=testN bash tools/build.sh
@@ -73,6 +75,8 @@ una clave nueva y la firma no coincidirá con la de las versiones publicadas.
 
 - `app/`: código Java, layouts y recursos Android.
 - `tools/build.sh`: compilación, empaquetado y firma sin Gradle.
+- `tools/ProfileCheck.java`: comprobaciones del motor de perfiles con textos
+  ficticios.
 - `tools/*.java`: pruebas fuera del dispositivo con datos ficticios.
 - `libs/core-3.5.3.jar`: ZXing core para leer QR (Apache 2.0).
 

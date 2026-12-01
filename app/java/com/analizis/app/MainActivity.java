@@ -69,8 +69,11 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private File pendingPhoto;
     private boolean binding = false;
-    // PDFs leídos pero sin confirmar: en memoria hasta que se guarda la factura.
-    private final java.util.HashMap<String, byte[]> pendingPdfs = new java.util.HashMap<>();
+    // PDFs leídos pero sin confirmar: en memoria hasta que se guarda la factura. Se guardan
+    // todos, también los que no se han podido leer, para poder rellenarlos a mano.
+    private final List<PendingPdf> pendings = new ArrayList<>();
+    private final List<Invoice> reviewFound = new ArrayList<>();
+    private AlertDialog importDialog;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -1188,66 +1191,138 @@ public class MainActivity extends Activity {
         dlg.show();
     }
 
+    /**
+     * Lee los PDFs en segundo plano. De cada uno se guarda el texto y el QR en memoria, no solo
+     * la factura ya montada: así la revisión puede releerla con otro perfil sin volver a abrir
+     * el archivo, y siempre desde la base, nunca sobre el resultado anterior.
+     */
     private void importPdfs(List<Uri> uris) {
-        pendingPdfs.clear();
+        pendings.clear();
+        reviewFound.clear();
         toast(uris.size() == 1 ? "Leyendo el PDF…" : "Leyendo " + uris.size() + " PDFs…");
+        final List<PdfProfile> profiles = store.pdfProfiles();
         pool.execute(() -> {
-            final List<Invoice> found = new ArrayList<>();
-            final List<String> mismatched = new ArrayList<>();
             BillData newestSupply = null;
-            int failed = 0;
             for (Uri u : uris) {
-                int mark = found.size();
                 byte[] bytes = readAll(u);
-                boolean ok = false;
+                PendingPdf p = new PendingPdf();
+                p.bytes = bytes;
+                p.text = bytes == null ? "" : PdfReader.text(bytes);
                 if (bytes != null) {
-                    String pdfText = PdfReader.text(bytes);
-                    for (String q : PdfQr.find(bytes, pdfText)) {
-                        BillData bd = QrParser.parse(q);
-                        if (bd != null && bd.billingKwh() > 0) {
-                            PdfPrices.fill(bd, pdfText);
-                            String why = keepPricesIfTheyMatch(bd, pdfText);
-                            if (why != null) mismatched.add(label(bd) + " → " + why);
-                            found.add(Invoice.of(bd, "PDF"));
-                            if (bd.to != null && !bd.to.isEmpty()
-                                    && (newestSupply == null || bd.to.compareTo(newestSupply.to) > 0)) {
-                                newestSupply = bd;
-                            }
-                            ok = true;
+                    for (String q : PdfQr.find(bytes, p.text)) {
+                        BillData qb = QrParser.parse(q);
+                        if (qb != null && qb.billingKwh() > 0) {
+                            p.qr = q;
                             break;
                         }
                     }
-                    // Sin QR legible: si el texto del PDF trae periodo, consumo y precios, sirve igual.
-                    if (!ok) {
-                        BillData txt = new BillData();
-                        boolean got = PdfPrices.fill(txt, pdfText);
-                        if (got && !txt.from.isEmpty() && !txt.to.isEmpty() && txt.billingKwh() > 0) {
-                            String why = keepPricesIfTheyMatch(txt, pdfText);
-                            if (why != null) mismatched.add(label(txt) + " → " + why);
-                            found.add(Invoice.of(txt, "PDF"));
-                            if (newestSupply == null || txt.to.compareTo(newestSupply.to) > 0) {
-                                newestSupply = txt;
-                            }
-                            ok = true;
-                        }
-                    }
                 }
-                if (!ok) failed++;
-                // La copia se queda en memoria: al disco solo si se confirma la importación.
-                if (ok && bytes != null) {
-                    for (int i = mark; i < found.size(); i++) {
-                        Invoice inv = found.get(i);
-                        String name = Pdfs.nameFor(inv.from, inv.to);
-                        inv.pdf = name;
-                        pendingPdfs.put(name, bytes);
-                    }
+                // El perfil que reconocen sus firmas; si empatan, no se adivina: lo elige la persona.
+                p.profile = PdfProfileEngine.match(p.text, profiles);
+                Parsed parsed = parse(p);
+                if (parsed != null) publish(p, parsed);
+                pendings.add(p);
+                if (p.bill != null && p.bill.to != null && !p.bill.to.isEmpty()
+                        && (newestSupply == null || p.bill.to.compareTo(newestSupply.to) > 0)) {
+                    newestSupply = p.bill;
                 }
             }
-            final int nf = failed;
             // El suministro sale del QR que va dentro del PDF (si lo trae); la más reciente manda.
             if (newestSupply != null && !newestSupply.cp.isEmpty()) store.saveSupply(newestSupply);
-            ui.post(() -> showImport(found, nf, mismatched));
+            ui.post(this::refreshReview);
         });
+    }
+
+    /** Un PDF de la tanda, con lo necesario para releerlo o rellenarlo a mano. */
+    private static final class PendingPdf {
+        byte[] bytes;
+        String text = "";
+        String qr = "";
+        String name = "";
+        PdfProfile profile;
+        BillData bill;
+        String why;
+        Invoice invoice;
+        // Lo corregido a mano se reaplica después del perfil: releer no borra lo que ya arreglaste.
+        final java.util.LinkedHashMap<PdfField, Double> fix = new java.util.LinkedHashMap<>();
+        String fixFrom = "";
+        String fixTo = "";
+    }
+
+    private static final class Parsed {
+        final Invoice invoice;
+        final BillData bill;
+        final String why;
+
+        Parsed(Invoice invoice, BillData bill, String why) {
+            this.invoice = invoice;
+            this.bill = bill;
+            this.why = why;
+        }
+    }
+
+    /**
+     * Convierte un PDF ya leído en factura. Se puede repetir con otro perfil: parte siempre del
+     * lector general y del QR, nunca del resultado anterior, para que no queden mezclas.
+     */
+    private Parsed parse(PendingPdf p) {
+        BillData b = null;
+        if (!p.qr.isEmpty()) {
+            BillData q = QrParser.parse(p.qr);
+            if (q != null && q.billingKwh() > 0) b = q;
+        }
+        boolean fromQr = b != null;
+        if (b == null) b = new BillData();
+        boolean got = PdfPrices.fill(b, p.text);
+        if (p.profile != null) PdfProfileEngine.apply(b, p.text, p.profile);
+        applyFixes(b, p);
+        // Con QR basta su consumo; sin QR, la factura tiene que traer periodo y kWh. Sin perfil
+        // el criterio es el de siempre; con perfil, sus precios también pueden completarla.
+        boolean usable = fromQr
+                ? b.billingKwh() > 0
+                : (got || b.pe > 0) && !b.from.isEmpty() && !b.to.isEmpty()
+                && b.billingKwh() > 0;
+        if (!usable) return null;
+        String why = keepPricesIfTheyMatch(b, p.text, p.profile, p);
+        return new Parsed(Invoice.of(b, "PDF"), b, why);
+    }
+
+    /** Aplica lo que se ha corregido a mano, después del lector y del perfil. */
+    private static void applyFixes(BillData b, PendingPdf p) {
+        for (java.util.Map.Entry<PdfField, Double> e : p.fix.entrySet()) {
+            PdfField f = e.getKey();
+            double v = e.getValue();
+            if (f == null || !f.accepts(v)) continue;
+            f.set(b, v);
+            if (f == PdfField.PE) b.peNow = v;
+            else if (f == PdfField.PP1) b.pp1Now = v;
+            else if (f == PdfField.PP2) b.pp2Now = v;
+        }
+        if (!p.fixFrom.isEmpty() && !p.fixTo.isEmpty()) {
+            b.from = p.fixFrom;
+            b.to = p.fixTo;
+            try {
+                b.invoiceDays = (int) java.time.temporal.ChronoUnit.DAYS.between(
+                        java.time.LocalDate.parse(p.fixFrom), java.time.LocalDate.parse(p.fixTo)) + 1;
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Guarda el resultado de leer un PDF y le pone el nombre de archivo de su copia. */
+    private void publish(PendingPdf p, Parsed parsed) {
+        String name = Pdfs.nameFor(parsed.invoice.from, parsed.invoice.to);
+        p.name = name;
+        parsed.invoice.pdf = name;
+        p.bill = parsed.bill;
+        p.why = parsed.why;
+        p.invoice = parsed.invoice;
+    }
+
+    private PendingPdf pendingByName(String name) {
+        if (name == null) return null;
+        for (PendingPdf p : pendings) if (name.equals(p.name)) return p;
+        return null;
     }
 
     /**
@@ -1259,12 +1334,19 @@ public class MainActivity extends Activity {
      * simulación se dispara y se rechazarían unos precios que sí son buenos. Del QR
      * solo se toma lo que el PDF no traiga.
      */
-    private static String keepPricesIfTheyMatch(BillData b, String text) {
+    private static String keepPricesIfTheyMatch(BillData b, String text, PdfProfile profile,
+                                               PendingPdf pending) {
         boolean any = b.pe > 0 || b.pp1 > 0 || b.pp2 > 0 || b.ps > 0 || b.bono > 0 || b.rent > 0;
         if (!any) return null;   // el PDF no traía precios: no hay nada que comprobar
 
         BillData c = new BillData();
         PdfPrices.fill(c, text);
+        // El perfil también manda en la comprobación: si no, un precio que el perfil acaba de
+        // corregir se compararía con el que leyó el lector general y se rechazaría solo.
+        if (profile != null) PdfProfileEngine.apply(c, text, profile);
+        // Y lo que has corregido a mano: el cuadre tiene que juzgar la factura corregida, no la
+        // que el lector general leyó mal.
+        if (pending != null) applyFixes(c, pending);
         if (c.p1 <= 0) c.p1 = b.p1;
         if (c.p2 <= 0) c.p2 = b.p2;
         if (c.billed <= 0) c.billed = b.billed;
@@ -1333,25 +1415,57 @@ public class MainActivity extends Activity {
         return f + " → " + t;
     }
 
-    private void showImport(final List<Invoice> found, final int failed, final List<String> mismatched) {
-        if (found.isEmpty()) {
+    /** Cierra la revisión, rehace la lista con lo que haya y la vuelve a abrir. */
+    private void refreshReview() {
+        if (importDialog != null) {
+            importDialog.dismiss();
+            importDialog = null;
+        }
+        reviewFound.clear();
+        for (PendingPdf p : pendings) if (p.invoice != null) reviewFound.add(p.invoice);
+        showImport();
+    }
+
+    private void showImport() {
+        final List<String> mismatched = new ArrayList<>();
+        for (Invoice i : reviewFound) {
+            PendingPdf p = pendingByName(i.pdf);
+            if (p != null && p.why != null) mismatched.add(label(p.bill) + " → " + p.why);
+        }
+        if (reviewFound.isEmpty()) {
             LinearLayout body = Dialogs.body(this);
             body.addView(Dialogs.banner(this,
-                    "En esos PDFs no está el QR de la CNMC, o está dibujado de una forma que no puedo leer.",
+                    pendings.size() == 1
+                            ? "No he podido leer este PDF."
+                            : "No he podido leer estos PDFs.",
                     R.drawable.bg_banner, getColor(R.color.warn)));
-            Dialogs.note(this, body, "Truco que siempre funciona: abre el PDF en el móvil y usa "
-                    + "«Escanear otra» enfocando el QR de la pantalla; también vale una foto o una captura.");
-            new AlertDialog.Builder(this)
-                    .setTitle("No encuentro el QR oficial")
-                    .setView(body)
-                    .setPositiveButton("Entendido", null)
-                    .show();
+            Dialogs.note(this, body, "Puedes escribir los datos a mano una vez: lo aprendo y la "
+                    + "próxima factura de esa comercializadora saldrá sola.");
+            for (int i = 0; i < pendings.size(); i++) {
+                final PendingPdf p = pendings.get(i);
+                LinearLayout opt = Dialogs.option(this, pendings.size() == 1
+                        ? "Rellenar a mano"
+                        : "Rellenar a mano el PDF " + (i + 1));
+                opt.setOnClickListener(v -> {
+                    if (importDialog != null) importDialog.dismiss();
+                    fillByHand(p);
+                });
+                body.addView(opt);
+                if (i < pendings.size() - 1) body.addView(Dialogs.divider(this));
+            }
+            importDialog = new AlertDialog.Builder(this)
+                    .setTitle("Sin leer")
+                    .setView(Dialogs.scroller(this, body, 460))
+                    .setNegativeButton("Cerrar", (d, w) -> pendings.clear())
+                    .setOnCancelListener(d -> pendings.clear())
+                    .create();
+            importDialog.show();
             return;
         }
         // ¿Alguna de las nuevas pisa un periodo que ya tenemos guardado?
         List<Invoice> saved = store.invoices();
         final List<Invoice> clashes = new ArrayList<>();
-        for (Invoice n : found) {
+        for (Invoice n : reviewFound) {
             for (Invoice s : saved) {
                 if (overlaps(n, s) && !same(clashes, s)) clashes.add(s);
             }
@@ -1359,35 +1473,56 @@ public class MainActivity extends Activity {
 
         LinearLayout body = Dialogs.body(this);
         Dialogs.section(this, body, "Facturas leídas");
-        for (Invoice i : found) {
-            String value = Fmt.kwh(i.kwh()) + " · " + Fmt.eur(i.total);
-            if (i.surplus > 0) value += " · exc. " + Fmt.eur2(i.surplus);
-            Dialogs.row(this, body, shortDate(i.from) + " → " + shortDate(i.to), value);
-        }
-        if (failed > 0) {
-            Dialogs.note(this, body, failed == 1
-                    ? "1 PDF sin QR legible."
-                    : failed + " PDFs sin QR legible.");
+        Dialogs.note(this, body, "¿Algo mal leído? Toca el dato y escribe el correcto; si la "
+                + "factura cuadra con su total, lo aprendo para las próximas.");
+        for (Invoice i : reviewFound) {
+            PendingPdf p = pendingByName(i.pdf);
+            if (p == null) continue;
+            Dialogs.section(this, body, shortDate(i.from) + " → " + shortDate(i.to));
+            editRow(body, "Periodo", i.from + " → " + i.to, PdfField.PERIOD, p);
+            editRow(body, "Consumo", Fmt.kwh(i.kwh()), PdfField.BILLED, p);
+            editRow(body, "Energía", i.pe > 0 ? Fmt.dec(i.pe, 4) + " €/kWh" : "sin leer",
+                    PdfField.PE, p);
+            editRow(body, "Potencia P1", i.pp1 > 0 ? Fmt.dec(i.pp1, 6) + " €/kW·día" : "sin leer",
+                    PdfField.PP1, p);
+            editRow(body, "Potencia P2", i.pp2 > 0 ? Fmt.dec(i.pp2, 6) + " €/kW·día" : "sin leer",
+                    PdfField.PP2, p);
+            editRow(body, "Excedentes", i.ps > 0 ? Fmt.dec(i.ps, 3) + " €/kWh" : "sin leer",
+                    PdfField.PS, p);
+            editRow(body, "Total", Fmt.eur(i.total), PdfField.TOTAL, p);
         }
 
-        Invoice withPrices = null;
-        for (Invoice i : found) if (i.pe > 0) { withPrices = i; break; }
-        if (withPrices != null) {
-            Dialogs.section(this, body, "Tu tarifa");
-            Dialogs.row(this, body, "Energía", Fmt.dec(withPrices.pe, 4) + " €/kWh");
-            if (withPrices.pp1 > 0) {
-                Dialogs.row(this, body, "Potencia P1", Fmt.dec(withPrices.pp1, 6) + " €/kW·día");
+        List<PendingPdf> unread = new ArrayList<>();
+        for (PendingPdf p : pendings) if (p.invoice == null) unread.add(p);
+        if (!unread.isEmpty()) {
+            Dialogs.section(this, body, "Sin leer");
+            Dialogs.note(this, body, "Estos PDFs no se han podido leer. Escribe sus datos una vez "
+                    + "y aprenderé el formato.");
+            for (int i = 0; i < unread.size(); i++) {
+                final PendingPdf p = unread.get(i);
+                LinearLayout opt = Dialogs.option(this, unread.size() == 1
+                        ? "Rellenar a mano el PDF"
+                        : "Rellenar a mano el PDF " + (i + 1));
+                opt.setOnClickListener(v -> fillByHand(p));
+                body.addView(opt);
             }
-            if (withPrices.pp2 > 0) {
-                Dialogs.row(this, body, "Potencia P2", Fmt.dec(withPrices.pp2, 6) + " €/kW·día");
+        }
+
+        List<PdfProfile> learned = store.pdfProfiles();
+        if (learned.size() > 1) {
+            Dialogs.section(this, body, "Si alguna sale mal");
+            Dialogs.note(this, body, "Elige con qué lectura releerla. Se vuelve a leer desde el "
+                    + "principio, no se retoca la anterior.");
+            for (Invoice i : reviewFound) {
+                final Invoice inv = i;
+                PendingPdf p = pendingByName(inv.pdf);
+                String current = p == null || p.profile == null
+                        ? "lectura general" : p.profile.supplier;
+                LinearLayout opt = Dialogs.option(this,
+                        shortDate(inv.from) + " → " + shortDate(inv.to) + " · " + current);
+                opt.setOnClickListener(v -> chooseProfile(inv));
+                body.addView(opt);
             }
-            if (withPrices.ps > 0) {
-                Dialogs.row(this, body, "Excedentes", Fmt.dec(withPrices.ps, 3) + " €/kWh");
-            }
-        } else {
-            Dialogs.note(this, body, "No he podido leer los precios de la tarifa. Con «Añadir factura → "
-                    + "Ver lo que leo de un PDF» ves y copias el texto de la factura. Mientras tanto, "
-                    + "los precios se escriben en «Tu tarifa real».");
         }
 
         if (!mismatched.isEmpty()) {
@@ -1399,13 +1534,14 @@ public class MainActivity extends Activity {
 
         if (clashes.isEmpty()) {
             Dialogs.note(this, body, "Se guardan para calcular tu consumo real por tramos.");
-            new AlertDialog.Builder(this)
-                    .setTitle(title(found.size()))
+            importDialog = new AlertDialog.Builder(this)
+                    .setTitle(title(reviewFound.size()))
                     .setView(Dialogs.scroller(this, body, 460))
-                    .setPositiveButton("Guardar", (d, w) -> saveImport(found, new ArrayList<>()))
-                    .setNegativeButton("Cancelar", (d, w) -> pendingPdfs.clear())
-                    .setOnCancelListener(d -> pendingPdfs.clear())
-                    .show();
+                    .setPositiveButton("Guardar", (d, w) -> saveImport(reviewFound, new ArrayList<>()))
+                    .setNegativeButton("Cancelar", (d, w) -> pendings.clear())
+                    .setOnCancelListener(d -> pendings.clear())
+                    .create();
+            importDialog.show();
             return;
         }
 
@@ -1416,13 +1552,478 @@ public class MainActivity extends Activity {
         Dialogs.note(this, body, "Si la añado igual, esos días contarían dos veces y el año saldría "
                 + "inflado. «Sustituir» quita la que ya tienes y deja esta.");
 
-        new AlertDialog.Builder(this)
-                .setTitle(title(found.size()))
+        importDialog = new AlertDialog.Builder(this)
+                .setTitle(title(reviewFound.size()))
                 .setView(Dialogs.scroller(this, body, 460))
-                .setPositiveButton("Sustituir", (d, w) -> saveImport(found, clashes))
-                .setNeutralButton("Añadir igual", (d, w) -> saveImport(found, new ArrayList<>()))
-                .setNegativeButton("Cancelar", (d, w) -> pendingPdfs.clear())
-                .setOnCancelListener(d -> pendingPdfs.clear())
+                .setPositiveButton("Sustituir", (d, w) -> saveImport(reviewFound, clashes))
+                .setNeutralButton("Añadir igual", (d, w) -> saveImport(reviewFound, new ArrayList<>()))
+                .setNegativeButton("Cancelar", (d, w) -> pendings.clear())
+                .setOnCancelListener(d -> pendings.clear())
+                .create();
+        importDialog.show();
+    }
+
+    /** Relee una factura con otro perfil aprendido (solo si hay más de uno). */
+    private void chooseProfile(Invoice inv) {
+        final List<PdfProfile> profiles = store.pdfProfiles();
+        final PendingPdf p = pendingByName(inv.pdf);
+        if (p == null) return;
+        final String[] names = new String[profiles.size() + 1];
+        names[0] = "Lectura general (sin enseñar)";
+        int checked = 0;
+        for (int i = 0; i < profiles.size(); i++) {
+            names[i + 1] = profiles.get(i).supplier;
+            if (p.profile != null && p.profile.id.equals(profiles.get(i).id)) checked = i + 1;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Leer esta factura con")
+                .setSingleChoiceItems(names, checked, (d, which) -> {
+                    d.dismiss();
+                    PdfProfile before = p.profile;
+                    p.profile = which == 0 ? null : profiles.get(which - 1);
+                    Parsed again = parse(p);
+                    if (again == null) {
+                        p.profile = before;
+                        toast("Con esa lectura no sale la factura: se queda como estaba.");
+                        return;
+                    }
+                    publish(p, again);
+                    refreshReview();
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    // ------------------------- corregir un dato -------------------------
+
+    /** Fila tocable: etiqueta a la izquierda, valor y flecha a la derecha. */
+    private void editRow(LinearLayout body, String label, String value, PdfField field, PendingPdf p) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackgroundResource(android.R.drawable.list_selector_background);
+        row.setPadding(0, dp(9), 0, dp(9));
+
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextSize(13);
+        l.setTextColor(getColor(R.color.muted));
+        row.addView(l, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView v = new TextView(this);
+        v.setText(value);
+        v.setTextSize(13);
+        v.setTextColor(getColor(R.color.text));
+        v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        row.addView(v);
+
+        TextView chevron = new TextView(this);
+        chevron.setText("›");
+        chevron.setTextSize(16);
+        chevron.setTextColor(getColor(R.color.muted));
+        chevron.setPadding(dp(10), 0, 0, 0);
+        row.addView(chevron);
+
+        row.setOnClickListener(x -> editValue(p, field));
+        body.addView(row);
+    }
+
+    private void editValue(PendingPdf p, PdfField field) {
+        if (field == PdfField.PERIOD) {
+            editPeriod(p);
+            return;
+        }
+        double current = p.bill == null ? 0 : valueOf(p.bill, field);
+        LinearLayout body = Dialogs.body(this);
+        Dialogs.note(this, body, "Escríbelo como viene en la factura. Da igual coma que punto.");
+        EditText in = new EditText(this);
+        in.setSingleLine(true);
+        in.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        if (current > 0) in.setText(plainNumber(current));
+        body.addView(in);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(field.label)
+                .setView(body)
+                .setPositiveButton("Aplicar", null)
+                .setNegativeButton("Cancelar", null)
+                .create();
+        dlg.setOnShowListener(l -> dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    double value = parseNumber(in.getText().toString());
+                    if (value <= 0 || !field.accepts(value)) {
+                        toast("Ese valor no puede ser: tiene que estar entre "
+                                + plainNumber(field.min) + " y " + plainNumber(field.max) + ".");
+                        return;
+                    }
+                    dlg.dismiss();
+                    p.fix.put(field, value);
+                    finishFix(p, field);
+                }));
+        dlg.show();
+        Dialogs.width(dlg);
+    }
+
+    private void editPeriod(PendingPdf p) {
+        LinearLayout body = Dialogs.body(this);
+        Dialogs.note(this, body, "Las dos fechas de la factura, como en el papel: 01/05/2025.");
+        EditText eFrom = dateField(body, "Desde");
+        EditText eTo = dateField(body, "Hasta");
+        String from = p.fixFrom.isEmpty() ? (p.bill == null ? "" : p.bill.from) : p.fixFrom;
+        String to = p.fixTo.isEmpty() ? (p.bill == null ? "" : p.bill.to) : p.fixTo;
+        if (!from.isEmpty()) eFrom.setText(spanishDate(from));
+        if (!to.isEmpty()) eTo.setText(spanishDate(to));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Periodo de la factura")
+                .setView(body)
+                .setPositiveButton("Aplicar", null)
+                .setNegativeButton("Cancelar", null)
+                .create();
+        dlg.setOnShowListener(l -> dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    java.time.LocalDate[] dates = PdfProfileEngine.dates(
+                            eFrom.getText().toString().trim() + " al " + eTo.getText().toString().trim());
+                    if (dates == null) {
+                        toast("No entiendo esas fechas. Escríbelas como 01/05/2025.");
+                        return;
+                    }
+                    p.fixFrom = dates[0].toString();
+                    p.fixTo = dates[1].toString();
+                    dlg.dismiss();
+                    finishFix(p, PdfField.PERIOD);
+                }));
+        dlg.show();
+        Dialogs.width(dlg);
+    }
+
+    private EditText dateField(LinearLayout body, String label) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(12);
+        t.setTextColor(getColor(R.color.muted));
+        t.setPadding(0, dp(10), 0, dp(2));
+        body.addView(t);
+        EditText in = new EditText(this);
+        in.setHint("01/05/2025");
+        in.setSingleLine(true);
+        in.setInputType(InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE);
+        body.addView(in);
+        return in;
+    }
+
+    /**
+     * Tras corregir un dato: se relee la factura con la corrección y, si cuadra con su total, se
+     * aprende. Si no cuadra, la corrección se queda para ajustar otro dato.
+     */
+    private void finishFix(PendingPdf p, PdfField field) {
+        Parsed again = parse(p);
+        if (again == null) {
+            toast("Faltan datos: al menos el periodo, los kWh y el total.");
+            refreshReview();
+            return;
+        }
+        publish(p, again);
+        if (again.why != null) {
+            toast("Guardado, pero todavía no cuadra: " + again.why);
+            refreshReview();
+            return;
+        }
+        learnAll(p, java.util.Collections.singletonList(field), this::refreshReview);
+    }
+
+    /** Interfaz mínima para seguir después de un diálogo. */
+    private interface After {
+        void now();
+    }
+
+    private interface NameReady {
+        void ok(String name, After cancel);
+    }
+
+    /**
+     * Aprende los datos corregidos: busca cada valor en el texto del PDF y guarda las palabras que
+     * tiene delante. Si el número aparece varias veces, no se inventa nada.
+     */
+    private void learnAll(PendingPdf p, List<PdfField> fields, After after) {
+        java.util.LinkedHashMap<PdfField, String> anchors = new java.util.LinkedHashMap<>();
+        boolean repeated = false;
+        for (PdfField f : fields) {
+            // El total no se aprende: es lo que decide si los precios cuadran. Aprenderlo sería
+            // elegir la cifra que hace cuadrar la factura, y el candado dejaría de valer.
+            if (f == PdfField.TOTAL) continue;
+            String anchor;
+            if (f == PdfField.PERIOD) {
+                anchor = PdfProfileEngine.locatePeriodAnchor(p.text, p.fixFrom);
+            } else {
+                Double v = p.fix.get(f);
+                anchor = v == null ? null : PdfProfileEngine.locateAnchor(p.text, f, v);
+                if (anchor == null && v != null
+                        && PdfProfileEngine.countValue(p.text, f, v) > 1) {
+                    repeated = true;
+                }
+            }
+            if (anchor != null && !anchor.isEmpty()) anchors.put(f, anchor);
+        }
+        if (anchors.isEmpty()) {
+            toast(repeated
+                    ? "Corregido, pero no puedo aprenderlo: ese número aparece varias veces en el PDF."
+                    : "Corregido, pero no encuentro ese dato en el texto del PDF.");
+            after.now();
+            return;
+        }
+        if (p.profile != null) {
+            saveLearned(p, p.profile, anchors, after);
+            return;
+        }
+        askName(p, (name, cancel) -> {
+            p.profile = createProfile(name, p.text);
+            saveLearned(p, p.profile, anchors, after);
+        }, after);
+    }
+
+    private void saveLearned(PendingPdf p, PdfProfile profile,
+                             java.util.Map<PdfField, String> anchors, After after) {
+        PdfProfile updated = profile;
+        for (java.util.Map.Entry<PdfField, String> e : anchors.entrySet()) {
+            PdfProfile r = store.learnRule(profile.id, e.getKey(), e.getValue());
+            if (r != null) updated = r;
+        }
+        p.profile = updated;
+        toast(anchors.size() == 1
+                ? "Listo: ya sé leer las facturas de " + updated.supplier
+                : "Listo: he aprendido " + anchors.size() + " datos de " + updated.supplier);
+        applyToBatch(updated, p);
+        after.now();
+    }
+
+    /** Las demás facturas de la tanda que sean de esa comercializadora se releen al momento. */
+    private void applyToBatch(PdfProfile profile, PendingPdf skip) {
+        if (profile == null) return;
+        List<PdfProfile> only = java.util.Collections.singletonList(profile);
+        for (PendingPdf q : new ArrayList<>(pendings)) {
+            if (q == skip || q.profile != null) continue;
+            if (PdfProfileEngine.match(q.text, only) == null) continue;
+            q.profile = profile;
+            Parsed again = parse(q);
+            if (again != null) publish(q, again);
+        }
+    }
+
+    private void askName(PendingPdf p, NameReady ready, After cancel) {
+        String guess = store.supplierName();
+        LinearLayout body = Dialogs.body(this);
+        Dialogs.note(this, body, "Para acordarme de este formato necesito un nombre: el de la "
+                + "comercializadora que aparece en la factura.");
+        EditText in = new EditText(this);
+        in.setSingleLine(true);
+        in.setHint("Naturgy");
+        if (guess != null) in.setText(guess);
+        body.addView(in);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("¿De quién son estas facturas?")
+                .setView(body)
+                .setPositiveButton("Guardar", null)
+                .setNegativeButton("Ahora no", null)
+                .create();
+        dlg.setOnShowListener(l -> {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String name = in.getText().toString().trim();
+                if (name.isEmpty()) {
+                    toast("Escribe el nombre de la comercializadora.");
+                    return;
+                }
+                dlg.dismiss();
+                ready.ok(name, cancel);
+            });
+            dlg.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+                dlg.dismiss();
+                cancel.now();
+            });
+        });
+        dlg.show();
+        Dialogs.width(dlg);
+    }
+
+    /** Nombre, CIF y web: las pistas que identifican el formato sin preguntar nada más. */
+    private PdfProfile createProfile(String name, String text) {
+        PdfProfile p = new PdfProfile(name);
+        p.detect.add(name);
+        String cif = findFirst(text, "\\b([A-HJNPQRSUVW]\\d{7}[0-9A-J]|\\d{8}[A-Z])\\b");
+        if (!cif.isEmpty()) p.detect.add(cif);
+        String web = findFirst(text, "\\b([a-z0-9-]{3,}\\.(?:es|com|net))\\b");
+        if (!web.isEmpty()) p.detect.add(web);
+        store.upsertPdfProfile(p);
+        return p;
+    }
+
+    private static String findFirst(String text, String pattern) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(pattern,
+                    java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(text == null ? "" : text);
+            return m.find() ? m.group(1) : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * El PDF no se ha podido leer. Se piden los datos de la factura una vez: con ellos se guarda la
+     * factura y se aprende el formato, para que la siguiente salga sola.
+     */
+    private void fillByHand(PendingPdf p) {
+        LinearLayout body = Dialogs.body(this);
+        Dialogs.note(this, body, "Escribe lo que dice la factura. Con esto aprendo el formato y la "
+                + "próxima de esa comercializadora saldrá sola.");
+        EditText eFrom = dateField(body, "Desde");
+        EditText eTo = dateField(body, "Hasta");
+        EditText eKwh = field(body, "Consumo (kWh)", "", InputType.TYPE_CLASS_NUMBER);
+        EditText ePe = field(body, "Precio de la energía (€/kWh)", "", num());
+        EditText eP1 = field(body, "Potencia P1 (€/kW·día)", "", num());
+        EditText eP2 = field(body, "Potencia P2 (€/kW·día)", "", num());
+        EditText ePs = field(body, "Excedentes (€/kWh, si hay)", "", num());
+        EditText eTotal = field(body, "Total de la factura (€)", "", num());
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Datos de la factura")
+                .setView(scroll)
+                .setPositiveButton("Guardar", null)
+                .setNegativeButton("Cancelar", null)
+                .create();
+        dlg.setOnShowListener(l -> dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    java.time.LocalDate[] dates = PdfProfileEngine.dates(
+                            eFrom.getText().toString().trim() + " al " + eTo.getText().toString().trim());
+                    if (dates == null) {
+                        toast("No entiendo las fechas. Escríbelas como 01/05/2025.");
+                        return;
+                    }
+                    double kwh = parseNumber(eKwh.getText().toString());
+                    double total = parseNumber(eTotal.getText().toString());
+                    if (kwh <= 0 || total <= 0) {
+                        toast("Faltan el consumo en kWh o el total de la factura.");
+                        return;
+                    }
+                    double pe = parseNumber(ePe.getText().toString());
+                    double p1 = parseNumber(eP1.getText().toString());
+                    double p2 = parseNumber(eP2.getText().toString());
+                    double ps = parseNumber(ePs.getText().toString());
+
+                    p.fixFrom = dates[0].toString();
+                    p.fixTo = dates[1].toString();
+                    p.fix.clear();
+                    p.fix.put(PdfField.BILLED, kwh);
+                    p.fix.put(PdfField.TOTAL, total);
+                    if (pe > 0) p.fix.put(PdfField.PE, pe);
+                    if (p1 > 0) p.fix.put(PdfField.PP1, p1);
+                    if (p2 > 0) p.fix.put(PdfField.PP2, p2);
+                    if (ps > 0) p.fix.put(PdfField.PS, ps);
+                    dlg.dismiss();
+
+                    Parsed again = parse(p);
+                    if (again == null) {
+                        toast("Con esos datos todavía no sale la factura.");
+                        refreshReview();
+                        return;
+                    }
+                    publish(p, again);
+                    if (again.why != null) {
+                        toast("Guardada, pero no cuadra con el total: " + again.why);
+                        refreshReview();
+                        return;
+                    }
+                    List<PdfField> fields = new ArrayList<>(p.fix.keySet());
+                    if (!p.fixFrom.isEmpty()) fields.add(PdfField.PERIOD);
+                    learnAll(p, fields, this::refreshReview);
+                }));
+        dlg.show();
+        Dialogs.width(dlg);
+    }
+
+    private static double valueOf(BillData b, PdfField f) {
+        switch (f) {
+            case PE: return b.pe;
+            case PE1: return b.pe1;
+            case PE2: return b.pe2;
+            case PE3: return b.pe3;
+            case PS: return b.ps;
+            case PP1: return b.pp1;
+            case PP2: return b.pp2;
+            case TAXKWH: return b.taxKwh;
+            case BONO: return b.bono;
+            case RENT: return b.rent;
+            case BILLED: return b.billed;
+            case P1: return b.p1;
+            case P2: return b.p2;
+            case TOTAL: return b.invoiceTotal;
+            case ELEC: return b.invoiceElec;
+            case SURPLUS: return b.surplus;
+            case IEE: return b.iee;
+            case IVA: return b.iva;
+            default: return 0;
+        }
+    }
+
+    /** Número para escribir en un campo: sin ceros de relleno y con punto. */
+    private static String plainNumber(double v) {
+        String s = String.format(java.util.Locale.US, "%.6f", v);
+        while (s.contains(".") && s.endsWith("0")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private static String spanishDate(String iso) {
+        if (iso == null || iso.length() < 10) return "";
+        return iso.substring(8, 10) + "/" + iso.substring(5, 7) + "/" + iso.substring(0, 4);
+    }
+
+    /** Lista de lo aprendido, con la opción de olvidar un formato. */
+    private void showLearned() {
+        List<PdfProfile> all = store.pdfProfiles();
+        LinearLayout body = Dialogs.body(this);
+        final AlertDialog[] holder = new AlertDialog[1];
+        if (all.isEmpty()) {
+            Dialogs.note(this, body, "Todavía no he aprendido ninguno. Se aprenden solos cuando "
+                    + "corriges un dato y la factura cuadra con su total.");
+        } else {
+            Dialogs.note(this, body, "Se aprenden solos al corregir una factura. Si una "
+                    + "comercializadora cambia de formato, olvídala y vuelve a corregir la siguiente.");
+            for (PdfProfile p : all) {
+                final PdfProfile profile = p;
+                LinearLayout opt = Dialogs.option(this,
+                        p.supplier + " · " + p.rules.size()
+                                + (p.rules.size() == 1 ? " dato" : " datos"));
+                opt.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    confirmForget(profile);
+                });
+                body.addView(opt);
+                body.addView(Dialogs.divider(this));
+            }
+        }
+        holder[0] = new AlertDialog.Builder(this)
+                .setTitle("Perfiles aprendidos")
+                .setView(Dialogs.scroller(this, body, 420))
+                .setNegativeButton("Cerrar", null)
+                .create();
+        holder[0].show();
+    }
+
+    private void confirmForget(PdfProfile p) {
+        new AlertDialog.Builder(this)
+                .setTitle("Olvidar cómo se lee " + p.supplier)
+                .setMessage("Las facturas ya guardadas no cambian. La próxima de esa "
+                        + "comercializadora se leerá como antes.")
+                .setPositiveButton("Olvidar", (d, w) -> {
+                    store.deletePdfProfile(p.id);
+                    toast("Olvidado.");
+                })
+                .setNegativeButton("Cancelar", null)
                 .show();
     }
 
@@ -1453,9 +2054,10 @@ public class MainActivity extends Activity {
         // nueva: si no, al borrar la vieja se llevaría por delante el mismo nombre.
         for (Invoice c : clashes) store.removeInvoice(c);
         for (Invoice n : found) {
-            byte[] bytes = n.pdf == null || n.pdf.isEmpty() ? null : pendingPdfs.remove(n.pdf);
-            if (bytes != null) Pdfs.save(this, n.pdf, bytes);
+            PendingPdf p = pendingByName(n.pdf);
+            if (p != null && p.bytes != null) Pdfs.save(this, n.pdf, p.bytes);
         }
+        pendings.clear();
         store.addInvoices(found);
         List<TariffChange> changes = TariffChange.detect(found, before, clashes);
         store.addTariffChanges(changes);
@@ -1643,6 +2245,7 @@ public class MainActivity extends Activity {
                 "Importar PDFs (facturas)",
                 "Pegar el enlace del QR",
                 "Ver lo que leo de un PDF",
+                "Perfiles aprendidos",
                 "Meter la factura a mano"
         };
         LinearLayout body = Dialogs.body(this);
@@ -1657,6 +2260,7 @@ public class MainActivity extends Activity {
                 else if (which == 2) pickPdf();
                 else if (which == 3) pasteLink();
                 else if (which == 4) pickPdfDiag();
+                else if (which == 5) showLearned();
                 else showManual();
             });
             if (i > 0) body.addView(Dialogs.divider(this));
