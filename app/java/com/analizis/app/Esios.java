@@ -13,6 +13,8 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Precios del PVPC desde ESIOS (Red Eléctrica).
@@ -42,6 +44,9 @@ public class Esios {
         public int hours;           // lecturas de PVPC leídas
         public String from = "";
         public String to = "";
+        // El detalle de cada hora, para guardarlo y poder dibujarlo después.
+        public final List<Hourly> priceHours = new ArrayList<>();
+        public final List<Hourly> excessHours = new ArrayList<>();
 
         public boolean ok() {
             return hours > 0 && all > 0;
@@ -59,12 +64,19 @@ public class Esios {
 
         double s1 = 0, s2 = 0, s3 = 0, sAll = 0;
         int n1 = 0, n2 = 0, n3 = 0, nAll = 0;
+        Map<Integer, Hourly> priceByYear = new TreeMap<>();
         for (Object[] row : values(token, 1001, from, to)) {
             LocalDate day = (LocalDate) row[0];
             int hour = (Integer) row[1];
             double eurKwh = (Double) row[2];
             sAll += eurKwh;
             nAll++;
+            Hourly hy = priceByYear.get(day.getYear());
+            if (hy == null) {
+                hy = new Hourly(day.getYear());
+                priceByYear.put(day.getYear(), hy);
+            }
+            hy.put(day, hour, eurKwh);
             int period = Curve.period(day, hour);
             if (period == 1) {
                 s1 += eurKwh;
@@ -89,14 +101,26 @@ public class Esios {
         // El precio de excedentes es un extra: si falla, el PVPC se compara igual.
         double sExc = 0;
         int nExc = 0;
+        Map<Integer, Hourly> excByYear = new TreeMap<>();
         try {
             for (Object[] row : values(token, 1739, from, to)) {
-                sExc += (Double) row[2];
+                LocalDate day = (LocalDate) row[0];
+                int hour = (Integer) row[1];
+                double eurKwh = (Double) row[2];
+                sExc += eurKwh;
                 nExc++;
+                Hourly hy = excByYear.get(day.getYear());
+                if (hy == null) {
+                    hy = new Hourly(day.getYear());
+                    excByYear.put(day.getYear(), hy);
+                }
+                hy.put(day, hour, eurKwh);
             }
         } catch (Exception ignored) {
         }
         p.surplus = nExc > 0 ? sExc / nExc : 0;
+        p.priceHours.addAll(priceByYear.values());
+        p.excessHours.addAll(excByYear.values());
         return p;
     }
 

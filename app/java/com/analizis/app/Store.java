@@ -651,6 +651,7 @@ public class Store {
                 .remove("manualOffers").remove("manualStamp")
                 .remove("tariffChanges").remove("pdfProfiles")
                 .apply();
+        Hourly.deleteAll(ctx.getFilesDir());
     }
 
     // ---------- perfiles de lectura de PDF ----------

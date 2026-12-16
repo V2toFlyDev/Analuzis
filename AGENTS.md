@@ -11,7 +11,7 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 
 ## Estado
 
-- Versión estable: **1.3** (`versionCode` 15).
+- Versión estable: **1.4** (`versionCode` 16).
 - La app compila con `bash tools/build.sh`; el APK de distribución no se guarda en
   el repositorio (se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y se
   conserva solo en local).
@@ -20,14 +20,16 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 - Fase 1 completada. El plan de Fase 2 (Google Play) y Fase 3 (PWA iOS) está en
   [ROADMAP.md](ROADMAP.md).
 - Decisión pendiente para Play: cómo generar el AAB (Gradle o `bundletool`).
-- La 1.3 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
+- La 1.4 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
   mantiene `allowBackup=true` y no cifra las credenciales.
 - La firma actual usa el alias `V2toFlyDev` y el certificado
   `CN=Analuzis, O=Analuzis, C=ES`. Las instalaciones firmadas con la clave anterior
   no se actualizan con esta firma: hace falta exportar/importar y desinstalar.
 - La copia/restauración local ya está implementada en la versión 1.1:
   incluye preferencias, facturas, PDFs, curva de Datadis, meses del inversor y
-  PVPC; excluye NIF, contraseña de Datadis y token de ESIOS.
+  PVPC; excluye NIF, contraseña de Datadis y token de ESIOS. Los ficheros hora a
+  hora (`filesDir/hourly`, ver `Hourly`) tampoco van en la copia: se pueden volver a
+  descargar, y «Borrar tus datos» los borra.
 - La detección de cambios de tarifa guarda sus comparaciones en
   `tariffChanges` (preferencias) y las muestra en «Cambios de tarifa». Al importar
   un bloque compara cada factura nueva con la anterior por fecha, no solo la más
@@ -48,10 +50,10 @@ bash tools/build.sh
 ```
 
 - `bash tools/build.sh` genera la versión estable indicada en el manifiesto en
-  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.3-15.apk`).
+  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.4-16.apk`).
 - `VERSION=testN bash tools/build.sh` genera una versión de prueba con otro
   `versionName` y el mismo `versionCode`.
-- Para subir versión: `VERSION=1.3 VERSION_CODE=15 bash tools/build.sh`.
+- Para subir versión: `VERSION=1.4 VERSION_CODE=16 bash tools/build.sh`.
 - La firma se toma de `tools/release.jks`; la contraseña, de
   `ANALUZIS_STORE_PASS` o de `tools/.firma-pass`. Si falta el keystore, el script
   crea uno nuevo con `CN=Analuzis, O=Analuzis, C=ES`; eso cambia la firma y obliga
@@ -77,6 +79,8 @@ recorren carpetas del móvil ni del ordenador desde la app.
     censo.
   - `Datadis`, `Curve`, `SolarMonth`: curva horaria y meses solares.
   - `Esios`, `Pvpc`: PVPC.
+  - `Hourly`: consumo hora a hora de Datadis y precio hora a hora de ESIOS,
+    guardados en ficheros privados (`filesDir/hourly`).
   - `Store`, `Fmt`, `Dialogs`.
   - `Backup`, `BackupActivity`: copia y restauración local en JSON, con selector
     de archivos del sistema y sin credenciales.
@@ -176,6 +180,8 @@ condiciones de uso de esas APIs.
 - `android:allowBackup="true"` permite que Android haga copia de seguridad de los
   datos; en Fase 2 hay que desactivarlo o excluir PDFs y credenciales.
 - La app pide permiso de cámara solo para leer el QR de la factura.
+- Los ficheros hora a hora (`filesDir/hourly`) son privados de la app; no van en la
+  copia de seguridad y se borran con «Borrar tus datos».
 - Para borrar los datos: borrar las facturas desde la app, «Borrar todo» o
   desinstalar. Los PDFs se guardan en `filesDir/pdfs` y se borran con la factura.
 

@@ -63,6 +63,9 @@ public class MainActivity extends Activity {
     private TextView monthlyLink, solarLink, datadisLink, pvpcLink, linkTramos, censoLink, backupLink;
     private TextView tariffLink;
     private LinearLayout historyBox, historyPanel, historyToggle, billInside;
+    // Años abiertos del historial: se recuerdan mientras la app está abierta.
+    private final java.util.Set<String> historyOpenYears = new java.util.HashSet<>();
+    private boolean historyYearsInit = false;
     private CheckBox cbFijo, cbAuto, cbVerde;
 
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -510,7 +513,104 @@ public class MainActivity extends Activity {
         historySummary.setText(all.size() + (all.size() == 1 ? " factura" : " facturas")
                 + " · " + days + " días." + d);
 
-        for (Invoice i : all) historyBox.addView(historyRow(i));
+        java.util.TreeMap<String, List<Invoice>> byYear = new java.util.TreeMap<>(
+                java.util.Collections.reverseOrder());
+        for (Invoice i : all) {
+            String y = yearOf(i);
+            List<Invoice> group = byYear.get(y);
+            if (group == null) {
+                group = new ArrayList<>();
+                byYear.put(y, group);
+            }
+            group.add(i);
+        }
+        if (!historyYearsInit && !byYear.isEmpty()) {
+            // El año más reciente sale abierto; los demás, cerrados.
+            historyOpenYears.add(byYear.firstKey());
+            historyYearsInit = true;
+        }
+        for (java.util.Map.Entry<String, List<Invoice>> e : byYear.entrySet()) {
+            final String year = e.getKey();
+            List<Invoice> group = e.getValue();
+            int kwh = 0;
+            double eur = 0;
+            for (Invoice i : group) {
+                kwh += i.kwh();
+                eur += i.total;
+            }
+            String summary = group.size() + (group.size() == 1 ? " factura · " : " facturas · ")
+                    + Fmt.kwh(kwh) + " · " + Fmt.eur(eur);
+            final YearGroup g = new YearGroup(year, summary, historyOpenYears.contains(year));
+            for (Invoice i : group) g.rows.addView(historyRow(i));
+            g.head.setOnClickListener(v -> {
+                g.toggle();
+                if (g.open) historyOpenYears.add(year);
+                else historyOpenYears.remove(year);
+            });
+            historyBox.addView(g.head);
+            historyBox.addView(g.rows);
+        }
+    }
+
+    /** Año al que va una factura: el de su fecha de fin (o de inicio si no hay fin). */
+    private static String yearOf(Invoice i) {
+        String d = i.to == null || i.to.isEmpty() ? i.from : i.to;
+        return d != null && d.length() >= 4 ? d.substring(0, 4) : "Sin fecha";
+    }
+
+    /**
+     * Un año plegable: la cabecera (año, resumen y flecha) se toca para enseñar u ocultar
+     * sus filas. Sirve igual en el historial de la pantalla y en los diálogos de meses.
+     */
+    private final class YearGroup {
+        final LinearLayout head;
+        final LinearLayout rows;
+        final TextView chevron;
+        boolean open;
+
+        YearGroup(String year, String summary, boolean open) {
+            this.open = open;
+            head = new LinearLayout(MainActivity.this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setBackgroundResource(android.R.drawable.list_selector_background);
+            head.setPadding(0, dp(10), 0, dp(10));
+
+            LinearLayout col = new LinearLayout(MainActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView y = new TextView(MainActivity.this);
+            y.setText(year);
+            y.setTextColor(getColor(R.color.text));
+            y.setTextSize(14);
+            y.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            col.addView(y);
+            TextView sum = new TextView(MainActivity.this);
+            sum.setText(summary);
+            sum.setTextColor(getColor(R.color.muted));
+            sum.setTextSize(11);
+            col.addView(sum);
+            head.addView(col, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            chevron = new TextView(MainActivity.this);
+            chevron.setText(open ? "▴" : "▾");
+            chevron.setTextColor(getColor(R.color.muted));
+            chevron.setTextSize(14);
+            chevron.setPadding(dp(10), 0, 0, 0);
+            head.addView(chevron);
+
+            rows = new LinearLayout(MainActivity.this);
+            rows.setOrientation(LinearLayout.VERTICAL);
+            rows.setVisibility(open ? View.VISIBLE : View.GONE);
+
+            head.setOnClickListener(v -> toggle());
+        }
+
+        void toggle() {
+            open = !open;
+            rows.setVisibility(open ? View.VISIBLE : View.GONE);
+            chevron.setText(open ? "▴" : "▾");
+        }
     }
 
     private View historyRow(final Invoice inv) {
@@ -2581,6 +2681,36 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Una fila de mes del inversor: se toca para borrarlo. */
+    private View solarMonthRow(final SolarMonth m) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(2));
+        row.setBackgroundResource(android.R.drawable.list_selector_background);
+        row.setOnClickListener(v -> confirmRemoveMonth(m));
+
+        TextView title = new TextView(this);
+        title.setText(m.label());
+        title.setTextColor(getColor(R.color.text));
+        title.setTextSize(14);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        row.addView(title);
+
+        StringBuilder t = new StringBuilder();
+        t.append("Autoconsumo ").append(Fmt.kwhDec(m.selfKwh))
+         .append(" · a la red ").append(Fmt.kwhDec(m.exportKwh))
+         .append(" · producción ").append(Fmt.kwhDec(m.productionKwh));
+        if (m.gridKwh > 0) t.append(" · red ").append(Fmt.kwhDec(m.gridKwh));
+
+        TextView detail = new TextView(this);
+        detail.setText(t.toString());
+        detail.setTextColor(getColor(R.color.muted));
+        detail.setTextSize(12);
+        detail.setLineSpacing(dp(3), 1f);
+        row.addView(detail);
+        return row;
+    }
+
     private void showSolarMonths() {
         final List<SolarMonth> months = store.solarMonths();
         if (months.isEmpty()) {
@@ -2618,33 +2748,26 @@ public class MainActivity extends Activity {
 
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
+        java.util.TreeMap<String, List<SolarMonth>> byYear = new java.util.TreeMap<>(
+                java.util.Collections.reverseOrder());
         for (SolarMonth m : months) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(0, dp(12), 0, dp(2));
-            row.setBackgroundResource(android.R.drawable.list_selector_background);
-            row.setOnClickListener(v -> confirmRemoveMonth(m));
-
-            TextView title = new TextView(this);
-            title.setText(m.label());
-            title.setTextColor(getColor(R.color.text));
-            title.setTextSize(14);
-            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            row.addView(title);
-
-            StringBuilder t = new StringBuilder();
-            t.append("Autoconsumo ").append(Fmt.kwhDec(m.selfKwh))
-             .append(" · a la red ").append(Fmt.kwhDec(m.exportKwh))
-             .append(" · producción ").append(Fmt.kwhDec(m.productionKwh));
-            if (m.gridKwh > 0) t.append(" · red ").append(Fmt.kwhDec(m.gridKwh));
-
-            TextView detail = new TextView(this);
-            detail.setText(t.toString());
-            detail.setTextColor(getColor(R.color.muted));
-            detail.setTextSize(12);
-            detail.setLineSpacing(dp(3), 1f);
-            row.addView(detail);
-            list.addView(row);
+            String y = m.month.substring(0, 4);
+            List<SolarMonth> group = byYear.get(y);
+            if (group == null) {
+                group = new ArrayList<>();
+                byYear.put(y, group);
+            }
+            group.add(m);
+        }
+        boolean firstYear = true;
+        for (java.util.Map.Entry<String, List<SolarMonth>> e : byYear.entrySet()) {
+            List<SolarMonth> group = e.getValue();
+            YearGroup g = new YearGroup(e.getKey(),
+                    group.size() + (group.size() == 1 ? " mes" : " meses"), firstYear);
+            firstYear = false;
+            for (SolarMonth m : group) g.rows.addView(solarMonthRow(m));
+            list.addView(g.head);
+            list.addView(g.rows);
         }
 
         box.addView(list);
@@ -2670,6 +2793,49 @@ public class MainActivity extends Activity {
         MonthRow(String month) {
             this.month = month;
         }
+    }
+
+    /** Una fila del «Mes a mes»: factura y placas del mes. */
+    private View monthRow(MonthRow r) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(2));
+
+        TextView title = new TextView(this);
+        title.setText(SolarMonth.monthLabel(r.month));
+        title.setTextColor(getColor(R.color.text));
+        title.setTextSize(14);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        row.addView(title);
+
+        StringBuilder t = new StringBuilder();
+        if (r.bills) {
+            t.append("Factura ").append(shortDate(r.from)).append(" → ").append(shortDate(r.to))
+             .append(": ").append(Fmt.kwh(Math.round(r.kwh)))
+             .append(" · ").append(Fmt.eur2(r.eur));
+            if (r.exc > 0) t.append(" · excedentes ").append(Fmt.eur2(r.exc));
+        } else {
+            t.append("Sin factura de ese mes");
+        }
+        t.append('\n');
+        if (r.solar != null) {
+            t.append("Placas: autoconsumo ").append(Fmt.kwhDec(r.solar.selfKwh))
+             .append(" · a la red ").append(Fmt.kwhDec(r.solar.exportKwh))
+             .append(" · producción ").append(Fmt.kwhDec(r.solar.productionKwh));
+            if (r.solar.gridKwh > 0) {
+                t.append(" · red ").append(Fmt.kwhDec(r.solar.gridKwh));
+            }
+        } else {
+            t.append("Sin datos del inversor");
+        }
+
+        TextView detail = new TextView(this);
+        detail.setText(t.toString());
+        detail.setTextColor(getColor(R.color.muted));
+        detail.setTextSize(12);
+        detail.setLineSpacing(dp(3), 1f);
+        row.addView(detail);
+        return row;
     }
 
     private void showMonths() {
@@ -2717,46 +2883,26 @@ public class MainActivity extends Activity {
 
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
+        java.util.TreeMap<String, List<MonthRow>> byYear = new java.util.TreeMap<>(
+                java.util.Collections.reverseOrder());
         for (MonthRow r : rows) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(0, dp(12), 0, dp(2));
-
-            TextView title = new TextView(this);
-            title.setText(SolarMonth.monthLabel(r.month));
-            title.setTextColor(getColor(R.color.text));
-            title.setTextSize(14);
-            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            row.addView(title);
-
-            StringBuilder t = new StringBuilder();
-            if (r.bills) {
-                t.append("Factura ").append(shortDate(r.from)).append(" → ").append(shortDate(r.to))
-                 .append(": ").append(Fmt.kwh(Math.round(r.kwh)))
-                 .append(" · ").append(Fmt.eur2(r.eur));
-                if (r.exc > 0) t.append(" · excedentes ").append(Fmt.eur2(r.exc));
-            } else {
-                t.append("Sin factura de ese mes");
+            String y = r.month.substring(0, 4);
+            List<MonthRow> group = byYear.get(y);
+            if (group == null) {
+                group = new ArrayList<>();
+                byYear.put(y, group);
             }
-            t.append('\n');
-            if (r.solar != null) {
-                t.append("Placas: autoconsumo ").append(Fmt.kwhDec(r.solar.selfKwh))
-                 .append(" · a la red ").append(Fmt.kwhDec(r.solar.exportKwh))
-                 .append(" · producción ").append(Fmt.kwhDec(r.solar.productionKwh));
-                if (r.solar.gridKwh > 0) {
-                    t.append(" · red ").append(Fmt.kwhDec(r.solar.gridKwh));
-                }
-            } else {
-                t.append("Sin datos del inversor");
-            }
-
-            TextView detail = new TextView(this);
-            detail.setText(t.toString());
-            detail.setTextColor(getColor(R.color.muted));
-            detail.setTextSize(12);
-            detail.setLineSpacing(dp(3), 1f);
-            row.addView(detail);
-            list.addView(row);
+            group.add(r);
+        }
+        boolean firstYear = true;
+        for (java.util.Map.Entry<String, List<MonthRow>> e : byYear.entrySet()) {
+            List<MonthRow> group = e.getValue();
+            YearGroup g = new YearGroup(e.getKey(),
+                    group.size() + (group.size() == 1 ? " mes" : " meses"), firstYear);
+            firstYear = false;
+            for (MonthRow r : group) g.rows.addView(monthRow(r));
+            list.addView(g.head);
+            list.addView(g.rows);
         }
 
         box.addView(Dialogs.scroller(this, list, 400));
@@ -2998,6 +3144,8 @@ public class MainActivity extends Activity {
         pool.execute(() -> {
             try {
                 final Datadis.Result r = Datadis.curve(token, s, 12);
+                // El consumo hora a hora se guarda ya: Datadis no deja repetir la consulta en 24 h.
+                for (Hourly h : r.consumption) Hourly.save(getFilesDir(), Hourly.CONSUMO, h);
                 ui.post(() -> {
                     // La curva sí se guarda: es lo que hace falta para comparar.
                     store.saveCurve(r.curve);
@@ -3315,6 +3463,9 @@ public class MainActivity extends Activity {
         pool.execute(() -> {
             try {
                 final Esios.Prices pr = Esios.fetch(token, first, last);
+                // El precio hora a hora se guarda al consultarlo, para dibujarlo sin volver a ESIOS.
+                for (Hourly h : pr.priceHours) Hourly.save(getFilesDir(), Hourly.PRECIO, h);
+                for (Hourly h : pr.excessHours) Hourly.save(getFilesDir(), Hourly.EXCEDENTE, h);
                 final Pvpc p = Pvpc.of(pr);
                 p.at = System.currentTimeMillis();
                 ui.post(() -> {

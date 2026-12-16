@@ -49,6 +49,7 @@ public class Datadis {
      */
     public static class Result {
         public Curve curve = new Curve();
+        public final List<Hourly> consumption = new ArrayList<>();
         public final List<SolarMonth> months = new ArrayList<>();
         public double self = 0;        // autoconsumo del periodo, kWh
         public double exported = 0;    // vertido a la red, kWh
@@ -138,6 +139,8 @@ public class Datadis {
         Curve c = new Curve();
         // Por mes: autoconsumo, vertido, producción y red (en ese orden).
         Map<String, double[]> byMonth = new TreeMap<>();
+        // Y por año: los kWh de cada hora, que se guardan nada más descargar.
+        Map<Integer, Hourly> hourly = new TreeMap<>();
         try {
             JSONArray a = new JSONArray(body);
             for (int i = 0; i < a.length(); i++) {
@@ -148,7 +151,17 @@ public class Datadis {
                 if (d == null || h < 0) continue;
                 double kwh = o.optDouble("consumptionKWh", 0);
                 // Datadis da la hora en la que acaba el intervalo: "01:00" es de 00:00 a 01:00.
-                c.add(d, h >= 1 ? h - 1 : h, kwh, 1);
+                double startH = h >= 1 ? h - 1 : h;
+                c.add(d, startH, kwh, 1);
+                if (kwh > 0) {
+                    Hourly hy = hourly.get(d.getYear());
+                    if (hy == null) {
+                        hy = new Hourly(d.getYear());
+                        hourly.put(d.getYear(), hy);
+                    }
+                    // Con lecturas de 15 minutos, las cuatro caen en la misma hora y se suman.
+                    hy.add(d, (int) Math.floor(startH), kwh);
+                }
 
                 String key = d.toString().substring(0, 7);
                 double[] v = byMonth.get(key);
@@ -172,6 +185,7 @@ public class Datadis {
 
         Result r = new Result();
         r.curve = c;
+        r.consumption.addAll(hourly.values());
         for (Map.Entry<String, double[]> e : byMonth.entrySet()) {
             double[] v = e.getValue();
             SolarMonth m = SolarMonth.of(e.getKey(), v[0], v[1], v[2], v[3]);
