@@ -79,11 +79,12 @@ recorren carpetas del móvil ni del ordenador desde la app.
     censo.
   - `Datadis`, `Curve`, `SolarMonth`: curva horaria y meses solares.
   - `Esios`, `Pvpc`: PVPC.
-  - `Hourly`: consumo hora a hora de Datadis y precio hora a hora de ESIOS,
-    guardados en ficheros privados (`filesDir/hourly`). El inicio de cada lectura de
-    Datadis es su hora de fin menos lo que dura (1 h, 0,5 o 0,25); la hora de ESIOS se
-    pasa siempre a Europe/Madrid. Se enseñan en «Consumo y precio por hora» (perfil
-    medio de 24 horas y un día concreto).
+  - `Hourly`: consumo hora a hora de Datadis y precios hora a hora de ESIOS (PVPC
+    y excedentes), guardados en ficheros privados (`filesDir/hourly`). El inicio de
+    cada lectura de Datadis es su hora de fin menos lo que dura (1 h, 0,5 o 0,25); la
+    hora de ESIOS se pasa siempre a Europe/Madrid. Se enseñan en «Consumo y precio
+    por hora» (perfil medio de 24 horas y un día concreto, con selector de año si hay
+    más de uno guardado).
   - `Store`, `Fmt`, `Dialogs`.
   - `Backup`, `BackupActivity`: copia y restauración local en JSON, con selector
     de archivos del sistema y sin credenciales.

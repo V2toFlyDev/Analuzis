@@ -1,6 +1,6 @@
 # Política de privacidad de Analuzis
 
-Última actualización: 1 de diciembre de 2026.
+Última actualización: 16 de diciembre de 2026.
 
 Analuzis es una aplicación Android que funciona en el propio dispositivo. El
 desarrollador no opera servidores propios ni recibe tus facturas, tu consumo o tus
@@ -15,8 +15,10 @@ credenciales.
   reparto por periodos.
 - Tus placas: autoconsumo, energía vertida y producción mensual.
 - Tus ofertas manuales y tus filtros.
-- Si decides usar Datadis: NIF/NIE y contraseña, y la curva de consumo descargada.
-- Si decides usar ESIOS: tu token personal y el resumen del PVPC.
+- Si decides usar Datadis: NIF/NIE y contraseña, la curva de consumo descargada y
+  el consumo hora a hora (ficheros privados en `filesDir/hourly`).
+- Si decides usar ESIOS: tu token personal y el resumen y los precios hora a hora
+  del PVPC y de excedentes (ficheros privados en `filesDir/hourly`).
 - El precio de excedentes que hayas escrito a mano.
 - Los perfiles que la app aprende: comercializadora y etiquetas de texto que
   preceden a cada dato. No guardan importes ni datos personales.
@@ -72,7 +74,8 @@ La app permite crear un archivo de copia de seguridad y restaurarlo desde el
 selector de archivos del móvil. La copia incluye las facturas y sus PDFs, el
 perfil, la curva de Datadis, los meses del inversor, el PVPC, las ofertas
 manuales y las comparaciones de cambios de tarifa. No incluye el NIF ni la contraseña de Datadis, ni el token de ESIOS:
-después de restaurar hay que volver a introducirlos.
+después de restaurar hay que volver a introducirlos. Tampoco incluye los ficheros
+hora a hora de `filesDir/hourly`: se pueden volver a descargar.
 
 El archivo lo eliges y lo guardas tú. Contiene datos personales y facturas, así
 que debes conservarlo en un lugar seguro; la app no lo envía al desarrollador ni
