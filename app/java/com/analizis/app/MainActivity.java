@@ -3487,9 +3487,10 @@ public class MainActivity extends Activity {
         final java.io.File dir = getFilesDir();
         final Hourly cons = latestHourly(dir, Hourly.CONSUMO);
         final Hourly price = latestHourly(dir, Hourly.PRECIO);
+        final Hourly exc = latestHourly(dir, Hourly.EXCEDENTE);
 
         LinearLayout body = Dialogs.body(this);
-        if (cons == null && price == null) {
+        if (cons == null && price == null && exc == null) {
             Dialogs.note(this, body, "Todavía no hay datos por hora guardados. Se guardan solos "
                     + "al descargar la curva de consumo (Datadis) y el PVPC (ESIOS).");
             new AlertDialog.Builder(this)
@@ -3509,12 +3510,16 @@ public class MainActivity extends Activity {
             addHourChart(body, "Precio del PVPC por hora · " + price.year + " (€/kWh)",
                     price.profileByHour(false), 4, "€/kWh", getColor(R.color.chart_export));
         }
+        if (exc != null) {
+            addHourChart(body, "Precio de excedentes por hora · " + exc.year + " (€/kWh)",
+                    exc.profileByHour(false), 4, "€/kWh", getColor(R.color.warn));
+        }
         Dialogs.note(this, body, "Toca una barra para ver la cifra exacta de esa hora. La media "
                 + "es de todas las horas guardadas del año.");
 
         Dialogs.section(this, body, "Un día concreto");
         final EditText eDay = dateField(body, "Día (dd/mm/aaaa)");
-        Hourly ref = cons != null ? cons : price;
+        Hourly ref = cons != null ? cons : (price != null ? price : exc);
         java.time.LocalDate last = ref.lastDay();
         if (last != null) eDay.setText(spanishDate(last.toString()));
         final LinearLayout dayBox = new LinearLayout(this);
@@ -3531,11 +3536,11 @@ public class MainActivity extends Activity {
                 toast("Escribe la fecha como 01/11/2026.");
                 return;
             }
-            fillDay(dayBox, cons, price, d);
+            fillDay(dayBox, cons, price, exc, d);
         });
         body.addView(ver);
         body.addView(dayBox);
-        if (last != null) fillDay(dayBox, cons, price, last);
+        if (last != null) fillDay(dayBox, cons, price, exc, last);
 
         AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Consumo y precio por hora")
@@ -3567,7 +3572,8 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
     }
 
-    private void fillDay(LinearLayout box, Hourly cons, Hourly price, java.time.LocalDate d) {
+    private void fillDay(LinearLayout box, Hourly cons, Hourly price, Hourly exc,
+                         java.time.LocalDate d) {
         box.removeAllViews();
         String label = spanishDate(d.toString());
         boolean any = false;
@@ -3584,6 +3590,14 @@ public class MainActivity extends Activity {
             if (hasAny(v)) {
                 addHourChart(box, "Precio del PVPC · " + label + " (€/kWh)", v, 4, "€/kWh",
                         getColor(R.color.chart_export));
+                any = true;
+            }
+        }
+        if (exc != null) {
+            double[] v = exc.day(d);
+            if (hasAny(v)) {
+                addHourChart(box, "Precio de excedentes · " + label + " (€/kWh)", v, 4, "€/kWh",
+                        getColor(R.color.warn));
                 any = true;
             }
         }
