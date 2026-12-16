@@ -389,6 +389,11 @@ public class MainActivity extends Activity {
         if (b.kwh1 + b.kwh2 + b.kwh3 > 0) {
             insideRow("por tramos P1 · P2 · P3",
                     b.kwh1 + " · " + b.kwh2 + " · " + b.kwh3 + " kWh");
+            BarChart split = new BarChart(this);
+            split.setSplit(b.kwh1, b.kwh2, b.kwh3);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(64));
+            billInside.addView(split, slp);
         }
         insideRow("Potencia P1 / P2", Fmt.dec(b.p1, 1) + " kW / "
                 + Fmt.dec(b.p2 > 0 ? b.p2 : b.p1, 1) + " kW");
@@ -2456,6 +2461,16 @@ public class MainActivity extends Activity {
         solarSummary.setText(s.toString());
     }
 
+    /** Punto de color con su texto para la leyenda del gráfico. */
+    private TextView legendDot(String label, int color) {
+        TextView t = new TextView(this);
+        t.setText("● " + label);
+        t.setTextSize(11);
+        t.setTextColor(color);
+        t.setPadding(0, dp(6), dp(12), 0);
+        return t;
+    }
+
     private void addSolarMonth() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -2585,6 +2600,19 @@ public class MainActivity extends Activity {
             Dialogs.note(this, box, "Hay " + (months.size() - year.size())
                     + " meses más antiguos: para comparar uso solo los 12 más recientes.");
         }
+        Dialogs.section(this, box, "Mes a mes · kWh");
+        BarChart chart = new BarChart(this);
+        chart.setSolar(year);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(170));
+        clp.topMargin = dp(4);
+        box.addView(chart, clp);
+        LinearLayout legend = new LinearLayout(this);
+        legend.setOrientation(LinearLayout.HORIZONTAL);
+        legend.addView(legendDot("Autoconsumo", getColor(R.color.accent)));
+        legend.addView(legendDot("A la red", getColor(R.color.chart_export)));
+        legend.addView(legendDot("De la red", getColor(R.color.warn)));
+        box.addView(legend);
         Dialogs.note(this, box, "Toca un mes para borrarlo.");
         Dialogs.section(this, box, "Mes a mes");
 
@@ -2619,14 +2647,16 @@ public class MainActivity extends Activity {
             list.addView(row);
         }
 
-        box.addView(Dialogs.scroller(this, list, 400));
+        box.addView(list);
 
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Tus meses del inversor")
-                .setView(box)
+                .setView(Dialogs.scroller(this, box, 520))
                 .setPositiveButton("Añadir mes", (d, w) -> addSolarMonth())
                 .setNegativeButton("Cerrar", null)
-                .show();
+                .create();
+        dlg.show();
+        Dialogs.width(dlg);
     }
 
     /** Una fila por mes, con lo de la factura y lo del inversor juntos. */

@@ -22,8 +22,8 @@ echo "[1/6] compilando recursos"
 # El manifiesto manda sobre --version-name/--version-code, así que para desarrollo se
 # genera una copia con el nombre y el código de versión pedidos.
 MANIFEST=app/AndroidManifest.xml
-VERSION_NAME="${VERSION:-1.2}"
-VERSION_NUMBER="${VERSION_CODE:-14}"
+VERSION_NAME="${VERSION:-1.3}"
+VERSION_NUMBER="${VERSION_CODE:-15}"
 DIST=dist
 APK="$DIST/Analuzis-$VERSION_NAME-$VERSION_NUMBER.apk"
 if [ -n "${VERSION:-}" ] || [ -n "${VERSION_CODE:-}" ]; then
@@ -43,9 +43,9 @@ echo "[2/6] enlazando recursos y manifest"
   -R build/res.zip \
   --min-sdk-version 26 --target-sdk-version 35 \
   --version-code "$VERSION_NUMBER" --version-name "$VERSION_NAME"
-# La 1.2 es la estable (versionCode 14). Para pruebas, el nombre cambia y el código no:
+# La 1.3 es la estable (versionCode 15). Para pruebas, el nombre cambia y el código no:
 #   VERSION=test82 bash tools/build.sh
-# y para subir la versión de verdad: VERSION=1.2 VERSION_CODE=14 bash tools/build.sh
+# y para subir la versión de verdad: VERSION=1.3 VERSION_CODE=15 bash tools/build.sh
 
 echo "[3/6] compilando Java"
 find app/java build/gen -name '*.java' > build/sources.txt

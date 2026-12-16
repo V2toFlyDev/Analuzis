@@ -1,6 +1,6 @@
 # Analuzis — notas de desarrollo
 
-App Android nativa (APK, Java + XML, **sin Gradle**) para comparar una tarifa
+App Android nativa (APK, Java + XML) para comparar una tarifa
 eléctrica con las ofertas publicadas por la CNMC, usando facturas en PDF/QR y el
 autoconsumo de una instalación solar. Todo se guarda en el propio móvil
 (`SharedPreferences` y almacenamiento privado de la app), sin nube ni cuentas del
@@ -11,7 +11,7 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 
 ## Estado
 
-- Versión estable: **1.2** (`versionCode` 14).
+- Versión estable: **1.3** (`versionCode` 15).
 - La app compila con `bash tools/build.sh`; el APK de distribución no se guarda en
   el repositorio (se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y se
   conserva solo en local).
@@ -19,7 +19,8 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
   se versionan nunca.
 - Fase 1 completada. El plan de Fase 2 (Google Play) y Fase 3 (PWA iOS) está en
   [ROADMAP.md](ROADMAP.md).
-- La 1.2 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
+- Decisión pendiente para Play: cómo generar el AAB (Gradle o `bundletool`).
+- La 1.3 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
   mantiene `allowBackup=true` y no cifra las credenciales.
 - La firma actual usa el alias `V2toFlyDev` y el certificado
   `CN=Analuzis, O=Analuzis, C=ES`. Las instalaciones firmadas con la clave anterior
@@ -37,16 +38,20 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 Requisitos: JDK, Android SDK con `build-tools` y `platforms/android-35`, y las
 herramientas del proyecto.
 
+Hoy se compila con `tools/build.sh` y las herramientas del SDK, sin Gradle.
+Gradle no está prohibido: si se adopta, hay que decidir cómo generar el AAB que
+pide Play (Gradle o `bundletool`), como recoge [ROADMAP.md](ROADMAP.md).
+
 ```bash
 cd Analuzis
 bash tools/build.sh
 ```
 
 - `bash tools/build.sh` genera la versión estable indicada en el manifiesto en
-  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.2-14.apk`).
+  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.3-15.apk`).
 - `VERSION=testN bash tools/build.sh` genera una versión de prueba con otro
   `versionName` y el mismo `versionCode`.
-- Para subir versión: `VERSION=1.2 VERSION_CODE=14 bash tools/build.sh`.
+- Para subir versión: `VERSION=1.3 VERSION_CODE=15 bash tools/build.sh`.
 - La firma se toma de `tools/release.jks`; la contraseña, de
   `ANALUZIS_STORE_PASS` o de `tools/.firma-pass`. Si falta el keystore, el script
   crea uno nuevo con `CN=Analuzis, O=Analuzis, C=ES`; eso cambia la firma y obliga
@@ -78,7 +83,7 @@ recorren carpetas del móvil ni del ordenador desde la app.
   - `PdfProfile`, `PdfRule`, `PdfField`, `PdfProfileEngine` y `Json`: perfiles de
     lectura que la app aprende al corregir una factura.
 - `app/res/`: layouts, estilos, colores y recursos.
-- `tools/build.sh`: compilación y firma sin Gradle.
+- `tools/build.sh`: compilación y firma con las herramientas del SDK (sin Gradle).
 - `tools/PdfCheck.java` y `tools/PriceCheck.java`: pruebas fuera del dispositivo
   con datos ficticios.
 - `libs/core-3.5.3.jar`: ZXing core (Apache 2.0), solo se usa para decodificar QR.

@@ -13,4 +13,5 @@
     <color name="warn">#FFB74D</color>
     <color name="danger">#FF6B6B</color>
     <color name="icon_bg">#0E1A14</color>
+    <color name="chart_export">#4DA3FF</color>
 </resources>

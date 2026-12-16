@@ -41,11 +41,11 @@ Los detalles están en [PRIVACY.md](PRIVACY.md).
 
 ## Estado
 
-- Versión estable: **1.2** (`versionCode` 14).
-- App Android nativa, Java + XML, sin Gradle para el APK de pruebas.
+- Versión estable: **1.3** (`versionCode` 15).
+- App Android nativa, Java + XML; hoy se compila sin Gradle para el APK de pruebas.
 - La APK de distribución se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y **no se guarda en el repositorio**.
 - **Fase 1 completada**: repositorio público y documentación.
-- **Fase 2**: preparación de Google Play; todavía no publicada.
+- **Fase 2**: preparación de Google Play; todavía no publicada. Decisión pendiente: cómo generar el AAB (Gradle o `bundletool`).
 - **Fase 3**: PWA para iOS, posterior a Play.
 - Las instalaciones anteriores (1.6 y 1.6-copia) usan una firma anterior; las
   compilaciones nuevas usan una firma distinta y no las actualizan sin
@@ -61,7 +61,8 @@ Necesitas JDK, Android SDK y las `build-tools` que usa el proyecto.
 bash tools/build.sh
 ```
 
-El APK se genera en `dist/Analuzis-1.2-14.apk`. El nombre incluye la versión y el `versionCode`. Para pruebas:
+Hoy se compila con las herramientas del SDK, sin Gradle (Gradle no está prohibido).
+El APK se genera en `dist/Analuzis-1.3-15.apk`. El nombre incluye la versión y el `versionCode`. Para pruebas:
 
 ```bash
 VERSION=testN bash tools/build.sh
@@ -74,7 +75,7 @@ una clave nueva y la firma no coincidirá con la de las versiones publicadas.
 ## Estructura
 
 - `app/`: código Java, layouts y recursos Android.
-- `tools/build.sh`: compilación, empaquetado y firma sin Gradle.
+- `tools/build.sh`: compilación, empaquetado y firma con las herramientas del SDK (sin Gradle).
 - `tools/ProfileCheck.java`: comprobaciones del motor de perfiles con textos
   ficticios.
 - `tools/*.java`: pruebas fuera del dispositivo con datos ficticios.
