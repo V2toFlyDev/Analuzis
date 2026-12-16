@@ -1,3 +1,4 @@
+import com.analizis.app.Esios;
 import com.analizis.app.Hourly;
 
 import java.io.File;
@@ -23,6 +24,8 @@ public class HourlyCheck {
         profile();
         day();
         saveAndMerge();
+        datadisReading();
+        esiosTime();
 
         System.out.println(failed == 0 ? "TODO OK" : failed + " PRUEBAS FALLIDAS");
         if (failed != 0) System.exit(1);
@@ -143,5 +146,44 @@ public class HourlyCheck {
             Hourly.deleteAll(root);
             root.delete();
         }
+    }
+
+    // 7. Lecturas de Datadis: la hora de inicio sale de la duración real de la lectura.
+    private static void datadisReading() {
+        check("lectura horaria dura 1 h", Hourly.readingHours(list(1, 2, 3, 4)) == 1.0);
+        check("lectura de 15 minutos dura 0,25",
+                Hourly.readingHours(list(0.25, 0.5, 0.75, 1.0, 1.25)) == 0.25);
+        check("lectura de media hora dura 0,5", Hourly.readingHours(list(0.5, 1.0, 1.5)) == 0.5);
+        // Fin 12:15, 12:30, 12:45 y 13:00 con lecturas de 15 minutos: las cuatro son de la hora 12.
+        check("15 min: 12:15 va a la hora 12", Hourly.hourBucket(12.25, 0.25) == 12);
+        check("15 min: 12:30 va a la hora 12", Hourly.hourBucket(12.5, 0.25) == 12);
+        check("15 min: 12:45 va a la hora 12", Hourly.hourBucket(12.75, 0.25) == 12);
+        check("15 min: 13:00 va a la hora 12", Hourly.hourBucket(13.0, 0.25) == 12);
+        check("horaria: 13:00 va a la hora 12", Hourly.hourBucket(13.0, 1.0) == 12);
+        check("fin del día: 24:00 va a la hora 23", Hourly.hourBucket(24.0, 0.25) == 23);
+        check("empieza el día: 00:15 va a la hora 0", Hourly.hourBucket(0.25, 0.25) == 0);
+    }
+
+    private static List<Double> list(double... v) {
+        List<Double> out = new java.util.ArrayList<>();
+        for (double x : v) out.add(x);
+        return out;
+    }
+
+    // 8. ESIOS: la hora se guarda en hora de España, venga con su huso o en UTC.
+    private static void esiosTime() {
+        check("ESIOS UTC en invierno → hora de España", eq(Esios.spainTime("2026-11-01T23:00:00.000Z"),
+                java.time.LocalDateTime.of(2026, 11, 2, 0, 0)));
+        check("ESIOS UTC en verano → hora de España", eq(Esios.spainTime("2026-07-01T22:00:00.000Z"),
+                java.time.LocalDateTime.of(2026, 7, 2, 0, 0)));
+        check("ESIOS con +01:00 no se mueve", eq(Esios.spainTime("2026-11-01T23:00:00.000+01:00"),
+                java.time.LocalDateTime.of(2026, 11, 1, 23, 0)));
+        check("ESIOS con +02:00 no se mueve", eq(Esios.spainTime("2026-07-01T00:00:00.000+02:00"),
+                java.time.LocalDateTime.of(2026, 7, 1, 0, 0)));
+        check("ESIOS cadena mala → null", Esios.spainTime("no es una fecha") == null);
+    }
+
+    private static boolean eq(java.time.LocalDateTime a, java.time.LocalDateTime b) {
+        return a != null && a.equals(b);
     }
 }

@@ -47,6 +47,50 @@ public class Hourly {
         return LocalDate.of(year, 1, 1).lengthOfYear() * 24;
     }
 
+    /**
+     * Duración de cada lectura de Datadis, en horas: 1 si da una por hora, 0,25 si da cuatro
+     * (15 minutos) o 0,5 si da dos. Se mira el hueco más corto entre las horas de fin.
+     */
+    public static double readingHours(java.util.Collection<Double> endTimes) {
+        if (endTimes == null || endTimes.isEmpty()) return 1.0;
+        java.util.TreeSet<Double> times = new java.util.TreeSet<>();
+        for (Double h : endTimes) {
+            // 24:00 es el fin del día, no una hora más.
+            if (h != null && h >= 0 && h < 24) times.add(h);
+        }
+        double dur = 1.0;
+        Double prev = null;
+        for (double t : times) {
+            if (prev != null) {
+                double gap = t - prev;
+                if (gap > 1e-9 && gap < dur) dur = gap;
+            }
+            prev = t;
+        }
+        if (dur >= 0.24 && dur < 0.26) return 0.25;
+        if (dur >= 0.49 && dur < 0.51) return 0.5;
+        if (dur >= 0.74 && dur < 0.76) return 0.75;
+        return 1.0;
+    }
+
+    /**
+     * Hora (0–23) a la que va una lectura que acaba en {@code end} y dura {@code duration}.
+     * Datadis da la hora de fin: la lectura de 12:00 a 12:15 acaba en 12,25 y va a la hora 12.
+     */
+    public static int hourBucket(double end, double duration) {
+        if (duration <= 0) duration = 1.0;
+        return (int) Math.floor(Math.max(0, end - duration));
+    }
+
+    /** Último día con algún dato, o null si no hay ninguno. */
+    public LocalDate lastDay() {
+        LocalDate start = LocalDate.of(year, 1, 1);
+        for (int i = v.length - 1; i >= 0; i--) {
+            if (!Double.isNaN(v[i])) return start.plusDays(i / 24);
+        }
+        return null;
+    }
+
     private static int index(LocalDate d, int hour) {
         return (d.getDayOfYear() - 1) * 24 + hour;
     }

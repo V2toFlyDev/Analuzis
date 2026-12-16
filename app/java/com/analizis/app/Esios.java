@@ -35,6 +35,25 @@ public class Esios {
 
     private static final String BASE = "https://api.esios.ree.es/indicators/";
     private static final int GEO_PENINSULA = 8741;
+    private static final java.time.ZoneId SPAIN = java.time.ZoneId.of("Europe/Madrid");
+
+    /**
+     * Fecha y hora de España de un instante de ESIOS. Llega con su huso («+01:00», «+02:00») o
+     * en UTC («Z»): se pasa siempre a Europe/Madrid para que la hora case con la de Datadis.
+     * Devuelve null si la cadena no es una fecha válida.
+     */
+    public static java.time.LocalDateTime spainTime(String iso) {
+        if (iso == null || iso.isEmpty()) return null;
+        try {
+            return OffsetDateTime.parse(iso).atZoneSameInstant(SPAIN).toLocalDateTime();
+        } catch (Exception e) {
+            try {
+                return java.time.LocalDateTime.parse(iso);
+            } catch (Exception e2) {
+                return null;
+            }
+        }
+    }
 
     /** Lo que hace falta para comparar: precio medio del periodo y de cada tramo. */
     public static class Prices {
@@ -146,7 +165,9 @@ public class Esios {
                 LocalDate day;
                 int hour;
                 try {
-                    OffsetDateTime t = OffsetDateTime.parse(o.optString("datetime"));
+                    // ESIOS puede dar la hora en UTC o con su huso: siempre se pasa a hora de España.
+                    java.time.LocalDateTime t = spainTime(o.optString("datetime"));
+                    if (t == null) continue;
                     day = t.toLocalDate();
                     hour = t.getHour();
                 } catch (Exception e) {

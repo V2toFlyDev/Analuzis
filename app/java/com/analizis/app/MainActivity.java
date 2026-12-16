@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     private TextView surplusSummary, priceSummary, historySummary, historyTitle, historyChevron;
     private TextView supplyDetails;
     private TextView monthlyLink, solarLink, datadisLink, pvpcLink, linkTramos, censoLink, backupLink;
-    private TextView tariffLink;
+    private TextView tariffLink, linkHours;
     private LinearLayout historyBox, historyPanel, historyToggle, billInside;
     // Años abiertos del historial: se recuerdan mientras la app está abierta.
     private final java.util.Set<String> historyOpenYears = new java.util.HashSet<>();
@@ -94,6 +94,7 @@ public class MainActivity extends Activity {
         supplyDetails = findViewById(R.id.supplyDetails);
         datadisLink = findViewById(R.id.linkDatadis);
         pvpcLink = findViewById(R.id.linkPvpc);
+        linkHours = findViewById(R.id.linkHours);
         monthlyLink = findViewById(R.id.linkMonths);
         solarLink = findViewById(R.id.linkSolar);
         linkTramos = findViewById(R.id.linkTramos);
@@ -229,6 +230,7 @@ public class MainActivity extends Activity {
         monthlyLink.setOnClickListener(v -> showMonths());
         datadisLink.setOnClickListener(v -> connectDatadis());
         pvpcLink.setOnClickListener(v -> showPvpc());
+        linkHours.setOnClickListener(v -> showHours());
         linkTramos.setOnClickListener(v -> showTramos());
         solarLink.setOnClickListener(v -> showSolarMonths());
         censoLink.setOnClickListener(v -> CensoDialog.show(this, store));
@@ -3478,6 +3480,133 @@ public class MainActivity extends Activity {
                 ui.post(() -> esiosError(e));
             }
         });
+    }
+
+    /** Gráficos por hora con lo que guardan Datadis (consumo) y ESIOS (precio). */
+    private void showHours() {
+        final java.io.File dir = getFilesDir();
+        final Hourly cons = latestHourly(dir, Hourly.CONSUMO);
+        final Hourly price = latestHourly(dir, Hourly.PRECIO);
+
+        LinearLayout body = Dialogs.body(this);
+        if (cons == null && price == null) {
+            Dialogs.note(this, body, "Todavía no hay datos por hora guardados. Se guardan solos "
+                    + "al descargar la curva de consumo (Datadis) y el PVPC (ESIOS).");
+            new AlertDialog.Builder(this)
+                    .setTitle("Consumo y precio por hora")
+                    .setView(body)
+                    .setPositiveButton("Cerrar", null)
+                    .show();
+            return;
+        }
+
+        Dialogs.section(this, body, "Perfil medio de 24 horas");
+        if (cons != null) {
+            addHourChart(body, "Consumo medio por hora · " + cons.year + " (kWh)",
+                    cons.profileByHour(false), 2, "kWh", getColor(R.color.accent));
+        }
+        if (price != null) {
+            addHourChart(body, "Precio del PVPC por hora · " + price.year + " (€/kWh)",
+                    price.profileByHour(false), 4, "€/kWh", getColor(R.color.chart_export));
+        }
+        Dialogs.note(this, body, "Toca una barra para ver la cifra exacta de esa hora. La media "
+                + "es de todas las horas guardadas del año.");
+
+        Dialogs.section(this, body, "Un día concreto");
+        final EditText eDay = dateField(body, "Día (dd/mm/aaaa)");
+        Hourly ref = cons != null ? cons : price;
+        java.time.LocalDate last = ref.lastDay();
+        if (last != null) eDay.setText(spanishDate(last.toString()));
+        final LinearLayout dayBox = new LinearLayout(this);
+        dayBox.setOrientation(LinearLayout.VERTICAL);
+        TextView ver = new TextView(this);
+        ver.setText("Ver ese día ›");
+        ver.setTextSize(13);
+        ver.setTextColor(getColor(R.color.accent));
+        ver.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        ver.setPadding(0, dp(10), 0, dp(4));
+        ver.setOnClickListener(v -> {
+            java.time.LocalDate d = parseDay(eDay.getText().toString());
+            if (d == null) {
+                toast("Escribe la fecha como 01/11/2026.");
+                return;
+            }
+            fillDay(dayBox, cons, price, d);
+        });
+        body.addView(ver);
+        body.addView(dayBox);
+        if (last != null) fillDay(dayBox, cons, price, last);
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Consumo y precio por hora")
+                .setView(Dialogs.scroller(this, body, 520))
+                .setNegativeButton("Cerrar", null)
+                .create();
+        dlg.show();
+        Dialogs.width(dlg);
+    }
+
+    private static Hourly latestHourly(java.io.File dir, String kind) {
+        List<Integer> years = Hourly.years(dir, kind);
+        if (years.isEmpty()) return null;
+        return Hourly.load(dir, kind, years.get(0));
+    }
+
+    private void addHourChart(LinearLayout parent, String title, double[] values,
+                              int decimals, String unit, int color) {
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(12);
+        t.setTextColor(getColor(R.color.muted));
+        t.setPadding(0, dp(10), 0, dp(2));
+        Dialogs.fill(t);
+        parent.addView(t);
+        BarChart chart = new BarChart(this);
+        chart.setHours(values, decimals, unit, color);
+        parent.addView(chart, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(140)));
+    }
+
+    private void fillDay(LinearLayout box, Hourly cons, Hourly price, java.time.LocalDate d) {
+        box.removeAllViews();
+        String label = spanishDate(d.toString());
+        boolean any = false;
+        if (cons != null) {
+            double[] v = cons.day(d);
+            if (hasAny(v)) {
+                addHourChart(box, "Consumo · " + label + " (kWh)", v, 2, "kWh",
+                        getColor(R.color.accent));
+                any = true;
+            }
+        }
+        if (price != null) {
+            double[] v = price.day(d);
+            if (hasAny(v)) {
+                addHourChart(box, "Precio del PVPC · " + label + " (€/kWh)", v, 4, "€/kWh",
+                        getColor(R.color.chart_export));
+                any = true;
+            }
+        }
+        if (!any) Dialogs.note(this, box, "Ese día no hay datos guardados.");
+    }
+
+    private static boolean hasAny(double[] v) {
+        if (v == null) return false;
+        for (double x : v) if (!Double.isNaN(x)) return true;
+        return false;
+    }
+
+    /** «01/11/2026» → 2026-11-01; null si no es una fecha válida. */
+    private static java.time.LocalDate parseDay(String text) {
+        if (text == null) return null;
+        String[] p = text.trim().split("/");
+        if (p.length != 3) return null;
+        try {
+            return java.time.LocalDate.of(Integer.parseInt(p[2].trim()),
+                    Integer.parseInt(p[1].trim()), Integer.parseInt(p[0].trim()));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void esiosError(Exception e) {

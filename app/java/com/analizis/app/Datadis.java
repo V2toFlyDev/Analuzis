@@ -143,6 +143,16 @@ public class Datadis {
         Map<Integer, Hourly> hourly = new TreeMap<>();
         try {
             JSONArray a = new JSONArray(body);
+            // La duración de cada lectura sale de las horas que trae la respuesta: 1 hora en
+            // datos horarios, 15 minutos (o media hora) si vienen más finos.
+            java.util.List<Double> ends = new java.util.ArrayList<>();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                double h = Curve.hour(o.optString("time", ""));
+                if (h >= 0) ends.add(h);
+            }
+            double dur = Hourly.readingHours(ends);
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.optJSONObject(i);
                 if (o == null) continue;
@@ -150,9 +160,10 @@ public class Datadis {
                 double h = Curve.hour(o.optString("time", ""));
                 if (d == null || h < 0) continue;
                 double kwh = o.optDouble("consumptionKWh", 0);
-                // Datadis da la hora en la que acaba el intervalo: "01:00" es de 00:00 a 01:00.
-                double startH = h >= 1 ? h - 1 : h;
-                c.add(d, startH, kwh, 1);
+                // Datadis da la hora en la que acaba el intervalo: "01:00" es de 00:00 a 01:00
+                // y "00:15" de 23:45 a 00:00. El inicio es el fin menos lo que dura.
+                double startH = Math.max(0, h - dur);
+                c.add(d, startH, kwh, dur);
                 if (kwh > 0) {
                     Hourly hy = hourly.get(d.getYear());
                     if (hy == null) {
@@ -160,7 +171,7 @@ public class Datadis {
                         hourly.put(d.getYear(), hy);
                     }
                     // Con lecturas de 15 minutos, las cuatro caen en la misma hora y se suman.
-                    hy.add(d, (int) Math.floor(startH), kwh);
+                    hy.add(d, Hourly.hourBucket(h, dur), kwh);
                 }
 
                 String key = d.toString().substring(0, 7);

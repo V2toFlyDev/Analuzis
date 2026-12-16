@@ -118,6 +118,17 @@
                 android:text="Curva de consumo (Datadis) ›"
                 android:textColor="@color/accent"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/linkHours"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?android:attr/selectableItemBackground"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp"
+                android:text="Consumo y precio por hora ›"
+                android:textColor="@color/accent"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- 1. Factura -->

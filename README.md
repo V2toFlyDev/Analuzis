@@ -41,7 +41,7 @@ Los detalles están en [PRIVACY.md](PRIVACY.md).
 
 ## Estado
 
-- Versión estable: **1.4** (`versionCode` 16).
+- Versión estable: **1.5** (`versionCode` 17).
 - App Android nativa, Java + XML; hoy se compila sin Gradle para el APK de pruebas.
 - La APK de distribución se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y **no se guarda en el repositorio**.
 - **Fase 1 completada**: repositorio público y documentación.
@@ -62,7 +62,7 @@ bash tools/build.sh
 ```
 
 Hoy se compila con las herramientas del SDK, sin Gradle (Gradle no está prohibido).
-El APK se genera en `dist/Analuzis-1.4-16.apk`. El nombre incluye la versión y el `versionCode`. Para pruebas:
+El APK se genera en `dist/Analuzis-1.5-17.apk`. El nombre incluye la versión y el `versionCode`. Para pruebas:
 
 ```bash
 VERSION=testN bash tools/build.sh

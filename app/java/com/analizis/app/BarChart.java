@@ -32,6 +32,12 @@ public class BarChart extends View {
     private int selected = -1;
     private boolean split;
     private double k1, k2, k3;
+    // Modo por horas: 24 valores (uno por hora del día), NaN donde no hay dato.
+    private boolean hourMode;
+    private double[] hourVals;
+    private int hourDecimals = 2;
+    private String hourUnit = "";
+    private int cHours;
 
     private final int cAccent, cExport, cWarn, cMuted, cText, cLine;
 
@@ -51,6 +57,7 @@ public class BarChart extends View {
     /** Meses de placas: se ordenan del más antiguo al más reciente (máximo 12). */
     public void setSolar(List<SolarMonth> months) {
         split = false;
+        hourMode = false;
         solar.clear();
         if (months != null) solar.addAll(months);
         Collections.sort(solar, (a, b) -> a.month.compareTo(b.month));
@@ -79,6 +86,7 @@ public class BarChart extends View {
     /** Reparto P1 · P2 · P3 de un consumo. */
     public void setSplit(double p1, double p2, double p3) {
         split = true;
+        hourMode = false;
         k1 = Math.max(0, p1);
         k2 = Math.max(0, p2);
         k3 = Math.max(0, p3);
@@ -91,6 +99,23 @@ public class BarChart extends View {
         invalidate();
     }
 
+    /** 24 valores, uno por hora del día (0–23); NaN donde no hay dato. */
+    public void setHours(double[] values, int decimals, String unit, int color) {
+        split = false;
+        hourMode = true;
+        hourVals = new double[24];
+        for (int i = 0; i < 24; i++) {
+            hourVals[i] = values != null && i < values.length ? values[i] : Double.NaN;
+        }
+        hourDecimals = decimals;
+        hourUnit = unit == null ? "" : unit;
+        cHours = color;
+        solar.clear();
+        selected = -1;
+        setContentDescription("Gráfico por horas. Toca una barra para ver la cifra de esa hora.");
+        invalidate();
+    }
+
     private static int pct(double v, double total) {
         return total > 0 ? (int) Math.round(v / total * 100) : 0;
     }
@@ -100,6 +125,7 @@ public class BarChart extends View {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         if (split) drawSplit(canvas, w, h);
+        else if (hourMode) drawHours(canvas, w, h);
         else drawSolar(canvas, w, h);
     }
 
@@ -260,14 +286,88 @@ public class BarChart extends View {
         }
     }
 
+    // ---------------- por horas ----------------
+
+    private void drawHours(Canvas canvas, int w, int h) {
+        float detailH = 18 * d;
+        float labelH = 16 * d;
+        float chartBottom = h - detailH - labelH;
+        float chartTop = 6 * d;
+        float chartH = chartBottom - chartTop;
+
+        double max = 0;
+        boolean any = false;
+        for (double v : hourVals) {
+            if (Double.isNaN(v)) continue;
+            any = true;
+            if (v > max) max = v;
+        }
+        if (!any || max <= 0 || chartH < 10 * d) {
+            drawHoursDetail(canvas, h, detailH);
+            return;
+        }
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, d));
+        paint.setColor(cLine);
+        canvas.drawLine(0, chartBottom, w, chartBottom, paint);
+
+        float slot = (float) w / 24f;
+        float barW = slot * 0.66f;
+        RectF r = new RectF();
+        for (int i = 0; i < 24; i++) {
+            double v = hourVals[i];
+            if (Double.isNaN(v) || v <= 0) continue;
+            float bh = (float) (v / max * chartH);
+            if (bh < 1) bh = 1;
+            float x0 = slot * i + (slot - barW) / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(cHours);
+            r.set(x0, chartBottom - bh, x0 + barW, chartBottom);
+            canvas.drawRect(r, paint);
+            if (i == selected) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(1.5f * d);
+                paint.setColor(cText);
+                canvas.drawRect(x0 - 1 * d, chartTop - 2 * d, x0 + barW + 1 * d, chartBottom, paint);
+            }
+        }
+
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setTextSize(9 * sp);
+        text.setTypeface(Typeface.DEFAULT);
+        for (int i = 0; i < 24; i += 3) {
+            text.setColor(i == selected ? cText : cMuted);
+            canvas.drawText(String.valueOf(i), slot * i + slot / 2f, chartBottom + 11 * d, text);
+        }
+        drawHoursDetail(canvas, h, detailH);
+    }
+
+    private void drawHoursDetail(Canvas canvas, int h, float detailH) {
+        float y = h - detailH + 12 * d;
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTypeface(Typeface.DEFAULT);
+        text.setTextSize(11 * sp);
+        text.setColor(cMuted);
+        if (selected < 0 || selected > 23) {
+            canvas.drawText("Toca una barra para ver esa hora.", 0, y, text);
+            return;
+        }
+        double v = hourVals[selected];
+        text.setColor(cText);
+        canvas.drawText("Hora " + selected + " · " + (Double.isNaN(v) ? "sin dato"
+                : Fmt.dec(v, hourDecimals) + " " + hourUnit), 0, y, text);
+    }
+
     // ---------------- toque en una barra ----------------
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (split) return super.onTouchEvent(e);
+        int n = hourMode ? 24 : solar.size();
+        if (n == 0) return super.onTouchEvent(e);
         if (e.getAction() == MotionEvent.ACTION_UP) {
-            if (!solar.isEmpty() && getWidth() > 0) {
-                int n = solar.size();
+            if (getWidth() > 0) {
                 int i = (int) (e.getX() / ((float) getWidth() / n));
                 if (i < 0) i = 0;
                 if (i >= n) i = n - 1;
