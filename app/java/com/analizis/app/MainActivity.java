@@ -3482,15 +3482,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Gráficos por hora con lo que guardan Datadis (consumo) y ESIOS (precio). */
+    /** Gráficos por hora con lo que guardan Datadis (consumo) y ESIOS (precio y excedentes). */
     private void showHours() {
         final java.io.File dir = getFilesDir();
-        final Hourly cons = latestHourly(dir, Hourly.CONSUMO);
-        final Hourly price = latestHourly(dir, Hourly.PRECIO);
-        final Hourly exc = latestHourly(dir, Hourly.EXCEDENTE);
-
-        LinearLayout body = Dialogs.body(this);
-        if (cons == null && price == null && exc == null) {
+        final List<Integer> years = hourlyYears(dir);
+        final LinearLayout body = Dialogs.body(this);
+        if (years.isEmpty()) {
             Dialogs.note(this, body, "Todavía no hay datos por hora guardados. Se guardan solos "
                     + "al descargar la curva de consumo (Datadis) y el PVPC (ESIOS).");
             new AlertDialog.Builder(this)
@@ -3501,24 +3498,98 @@ public class MainActivity extends Activity {
             return;
         }
 
-        Dialogs.section(this, body, "Perfil medio de 24 horas");
+        final LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        final LinearLayout[] bar = new LinearLayout[1];
+        if (years.size() > 1) {
+            Dialogs.section(this, body, "Año");
+            bar[0] = new LinearLayout(this);
+            bar[0].setOrientation(LinearLayout.HORIZONTAL);
+            body.addView(bar[0]);
+        }
+        final int[] chosen = {years.get(0)};
+        final Runnable[] refresh = new Runnable[1];
+        refresh[0] = () -> {
+            if (bar[0] != null) paintYearBar(bar[0], years, chosen, refresh[0]);
+            fillHourYear(content, dir, chosen[0]);
+        };
+        body.addView(content);
+        refresh[0].run();
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Consumo y precio por hora")
+                .setView(Dialogs.scroller(this, body, 520))
+                .setNegativeButton("Cerrar", null)
+                .create();
+        dlg.show();
+        Dialogs.width(dlg);
+    }
+
+    /** Años con algún dato por hora guardado, del más reciente al más antiguo. */
+    private static List<Integer> hourlyYears(java.io.File dir) {
+        java.util.TreeSet<Integer> all = new java.util.TreeSet<>(
+                java.util.Collections.reverseOrder());
+        all.addAll(Hourly.years(dir, Hourly.CONSUMO));
+        all.addAll(Hourly.years(dir, Hourly.PRECIO));
+        all.addAll(Hourly.years(dir, Hourly.EXCEDENTE));
+        return new ArrayList<>(all);
+    }
+
+    /** Botones de año: el elegido va en color de acento y en negrita. */
+    private void paintYearBar(LinearLayout bar, List<Integer> years, final int[] chosen,
+                              final Runnable onChange) {
+        bar.removeAllViews();
+        for (final int y : years) {
+            TextView t = new TextView(this);
+            t.setText(String.valueOf(y));
+            t.setTextSize(14);
+            t.setPadding(dp(14), dp(8), dp(14), dp(8));
+            boolean on = y == chosen[0];
+            t.setTextColor(getColor(on ? R.color.accent : R.color.muted));
+            t.setTypeface(Typeface.create("sans-serif-medium", on ? Typeface.BOLD : Typeface.NORMAL));
+            t.setBackgroundResource(android.R.drawable.list_selector_background);
+            t.setOnClickListener(v -> {
+                if (chosen[0] == y) return;
+                chosen[0] = y;
+                onChange.run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(4);
+            bar.addView(t, lp);
+        }
+    }
+
+    /** Contenido del diálogo para un año: perfil medio y un día concreto. */
+    private void fillHourYear(LinearLayout box, java.io.File dir, int year) {
+        box.removeAllViews();
+        final Hourly cons = Hourly.load(dir, Hourly.CONSUMO, year);
+        final Hourly price = Hourly.load(dir, Hourly.PRECIO, year);
+        final Hourly exc = Hourly.load(dir, Hourly.EXCEDENTE, year);
+        if (cons == null && price == null && exc == null) {
+            Dialogs.note(this, box, "No hay datos por hora guardados de " + year + ".");
+            return;
+        }
+
+        Dialogs.section(this, box, "Perfil medio de 24 horas");
         if (cons != null) {
-            addHourChart(body, "Consumo medio por hora · " + cons.year + " (kWh)",
+            addHourChart(box, "Consumo medio por hora (kWh)",
                     cons.profileByHour(false), 2, "kWh", getColor(R.color.accent));
         }
         if (price != null) {
-            addHourChart(body, "Precio del PVPC por hora · " + price.year + " (€/kWh)",
+            addHourChart(box, "Precio del PVPC por hora (€/kWh)",
                     price.profileByHour(false), 4, "€/kWh", getColor(R.color.chart_export));
         }
         if (exc != null) {
-            addHourChart(body, "Precio de excedentes por hora · " + exc.year + " (€/kWh)",
+            addHourChart(box, "Precio de excedentes por hora (€/kWh)",
                     exc.profileByHour(false), 4, "€/kWh", getColor(R.color.warn));
         }
-        Dialogs.note(this, body, "Toca una barra para ver la cifra exacta de esa hora. La media "
-                + "es de todas las horas guardadas del año.");
+        Dialogs.note(this, box, "Toca una barra para ver la cifra exacta de esa hora. La media "
+                + "es de todas las horas guardadas del año " + year + ".");
 
-        Dialogs.section(this, body, "Un día concreto");
-        final EditText eDay = dateField(body, "Día (dd/mm/aaaa)");
+        Dialogs.section(this, box, "Un día concreto");
+        final EditText eDay = dateField(box, "Día (dd/mm/aaaa)");
         Hourly ref = cons != null ? cons : (price != null ? price : exc);
         java.time.LocalDate last = ref.lastDay();
         if (last != null) eDay.setText(spanishDate(last.toString()));
@@ -3538,23 +3609,9 @@ public class MainActivity extends Activity {
             }
             fillDay(dayBox, cons, price, exc, d);
         });
-        body.addView(ver);
-        body.addView(dayBox);
+        box.addView(ver);
+        box.addView(dayBox);
         if (last != null) fillDay(dayBox, cons, price, exc, last);
-
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("Consumo y precio por hora")
-                .setView(Dialogs.scroller(this, body, 520))
-                .setNegativeButton("Cerrar", null)
-                .create();
-        dlg.show();
-        Dialogs.width(dlg);
-    }
-
-    private static Hourly latestHourly(java.io.File dir, String kind) {
-        List<Integer> years = Hourly.years(dir, kind);
-        if (years.isEmpty()) return null;
-        return Hourly.load(dir, kind, years.get(0));
     }
 
     private void addHourChart(LinearLayout parent, String title, double[] values,

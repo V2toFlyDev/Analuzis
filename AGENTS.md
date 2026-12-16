@@ -11,7 +11,7 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 
 ## Estado
 
-- Versión estable: **1.6** (`versionCode` 18).
+- Versión estable: **1.7** (`versionCode` 19).
 - La app compila con `bash tools/build.sh`; el APK de distribución no se guarda en
   el repositorio (se genera en `dist/Analuzis-<versión>-<versionCode>.apk` y se
   conserva solo en local).
@@ -20,7 +20,7 @@ ningún usuario: los ejemplos y perfiles que aparecen son ficticios.
 - Fase 1 completada. El plan de Fase 2 (Google Play) y Fase 3 (PWA iOS) está en
   [ROADMAP.md](ROADMAP.md).
 - Decisión pendiente para Play: cómo generar el AAB (Gradle o `bundletool`).
-- La 1.6 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
+- La 1.7 actual no está preparada para Play: genera APK, usa `targetSdk 35`,
   mantiene `allowBackup=true` y no cifra las credenciales.
 - La firma actual usa el alias `V2toFlyDev` y el certificado
   `CN=Analuzis, O=Analuzis, C=ES`. Las instalaciones firmadas con la clave anterior
@@ -50,10 +50,10 @@ bash tools/build.sh
 ```
 
 - `bash tools/build.sh` genera la versión estable indicada en el manifiesto en
-  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.6-18.apk`).
+  `dist/Analuzis-<versión>-<versionCode>.apk` (por ejemplo, `dist/Analuzis-1.7-19.apk`).
 - `VERSION=testN bash tools/build.sh` genera una versión de prueba con otro
   `versionName` y el mismo `versionCode`.
-- Para subir versión: `VERSION=1.6 VERSION_CODE=18 bash tools/build.sh`.
+- Para subir versión: `VERSION=1.7 VERSION_CODE=19 bash tools/build.sh`.
 - La firma se toma de `tools/release.jks`; la contraseña, de
   `ANALUZIS_STORE_PASS` o de `tools/.firma-pass`. Si falta el keystore, el script
   crea uno nuevo con `CN=Analuzis, O=Analuzis, C=ES`; eso cambia la firma y obliga
